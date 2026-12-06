@@ -1,0 +1,60 @@
+name: Check cloud output
+run-name: Cloud check ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: 'Unique request ID from Studio'
+        required: true
+      output_provider:
+        description: 'mega, koofr, r2, webdav'
+        required: true
+      output_path:
+        description: 'Destination folder or bucket/prefix'
+        required: true
+      output_required_bytes:
+        description: 'Estimated required bytes'
+        required: false
+        default: '0'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      - name: Prepare rclone secrets
+        env:
+          RCLONE_DATA: ${{ secrets.RCLONE_CONFIG }}
+        run: |
+          set -eu
+          mkdir -p ~/.config/rclone
+          umask 077
+          if printf '%s' "$RCLONE_DATA" | grep -q '^\['; then
+            printf '%s\n' "$RCLONE_DATA" > ~/.config/rclone/rclone.conf
+          else
+            printf '%s' "$RCLONE_DATA" | base64 -d > ~/.config/rclone/rclone.conf
+          fi
+          test -s ~/.config/rclone/rclone.conf
+      - name: Test private write, read, delete and capacity
+        id: probe
+        env:
+          OUTPUT_PROVIDER: ${{ inputs.output_provider }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+          OUTPUT_REQUIRED_BYTES: ${{ inputs.output_required_bytes }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from cloud_output import check
+          report = check(os.environ["OUTPUT_PROVIDER"], os.environ["OUTPUT_PATH"], int(os.environ.get("OUTPUT_REQUIRED_BYTES") or "0"))
+          with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as f:
+              f.write("free_bytes=" + str(report["free_bytes"] if report["free_bytes"] is not None else "unknown") + "\n")
+          PY
+      - name: "Cloud free bytes: ${{ steps.probe.outputs.free_bytes }}"
+        run: echo "Cloud connection verified."
+      - name: Remove local config
+        if: always()
+        run: rm -f ~/.config/rclone/rclone.conf
