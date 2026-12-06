@@ -21,6 +21,18 @@ on:
         description: 'Run asset preflight verification only'
         required: false
         default: 'false'
+      output_provider:
+        description: 'Output cloud (sources remain in Google Drive)'
+        required: false
+        default: 'drive'
+      output_path:
+        description: 'Folder or bucket/prefix for alternative output cloud'
+        required: false
+        default: ''
+      output_required_bytes:
+        description: 'Optional estimated minimum free bytes'
+        required: false
+        default: '0'
 permissions:
   contents: read
 env:
@@ -88,6 +100,12 @@ jobs:
             exit 1
           fi
           chmod 600 ~/.config/rclone/rclone.conf
+      - name: Check output cloud
+        env:
+          OUTPUT_PROVIDER: ${{ inputs.output_provider }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+          OUTPUT_REQUIRED_BYTES: ${{ inputs.output_required_bytes }}
+        run: python3 cloud_output.py
       - name: Parse and Sanitize Studio Manifest Payload
         env:
           RAW_PAYLOAD: ${{ github.event.inputs.manifest_payload }}
@@ -302,6 +320,7 @@ jobs:
           if [ "$RENDER_MODE" = preview ]; then DEST_DIR="${DEST_DIR}_PREVIEW"; fi
           ROOT_ARGS=()
           if [ -n "$FOLDER_ID" ]; then ROOT_ARGS=(--drive-root-folder-id "$FOLDER_ID"); fi
+          if [ -n "${NEXUS_OUTPUT_DEST:-}" ]; then ROOT_ARGS=(); DEST_DIR="${NEXUS_OUTPUT_DEST%/}/_RENDER_OUTPUT_${PROJECT_NAME}"; if [ "$RENDER_MODE" = preview ]; then DEST_DIR="${DEST_DIR}_PREVIEW"; fi; fi
           # Pacing против Google anti-bot троттлинга: 1 transfer, лимит tps, крупный chunk.
           PACE=(--transfers 1 --checkers 2 --tpslimit 4 --tpslimit-burst 4
                 --drive-chunk-size 256M --drive-upload-cutoff 256M
