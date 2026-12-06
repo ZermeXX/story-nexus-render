@@ -14,6 +14,18 @@ on:
         description: 'Check assets on Google Drive without rendering'
         required: false
         default: 'false'
+      output_provider:
+        description: 'Output cloud (sources remain in Google Drive)'
+        required: false
+        default: 'drive'
+      output_path:
+        description: 'Folder or bucket/prefix for alternative output cloud'
+        required: false
+        default: ''
+      output_required_bytes:
+        description: 'Optional estimated minimum free bytes'
+        required: false
+        default: '0'
 permissions:
   contents: read
 concurrency:
@@ -53,6 +65,12 @@ jobs:
           fi
           chmod 600 ~/.config/rclone/rclone.conf
           rclone listremotes
+      - name: Check output cloud
+        env:
+          OUTPUT_PROVIDER: ${{ inputs.output_provider }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+          OUTPUT_REQUIRED_BYTES: ${{ inputs.output_required_bytes }}
+        run: python3 cloud_output.py
       - name: Parse and Sanitize Studio Manifest Payload
         env:
           RAW_PAYLOAD: ${{ github.event.inputs.manifest_payload }}
@@ -209,6 +227,8 @@ jobs:
                         --retries 3 --low-level-retries 5 --stats 30s -v)
           ROOT=(); DEST="gdrive:AetherFlow_Output/"
           if [ -n "$FOLDER_ID" ]; then ROOT=(--drive-root-folder-id "$FOLDER_ID"); DEST="gdrive:"; fi
+          if [ -n "${NEXUS_OUTPUT_DEST:-}" ]; then ROOT=(); DEST="${NEXUS_OUTPUT_DEST%/}/"; fi
+          MASTER_DEST="${DEST}$OUT_FILE"
           if [ -f "./$OUT_FILE" ]; then
             echo "=== Uploading local master $OUT_FILE ==="
             rclone copy "./$OUT_FILE" "$DEST" "${ROOT[@]}" "${RCLONE_FLAGS[@]}"
@@ -218,7 +238,7 @@ jobs:
             FILE_SIZE=$(du -h "./output/$OUT_FILE" | cut -f1)
           else
             echo "Master was stream-uploaded by pipeline (rclone rcat) — skipping video upload."
-            SIZE_BYTES=$(rclone size "gdrive:$OUT_FILE" "${ROOT[@]}" --json 2>/dev/null | jq -r '.bytes // 0')
+            SIZE_BYTES=$(rclone size "$MASTER_DEST" "${ROOT[@]}" --json 2>/dev/null | jq -r '.bytes // 0')
             FILE_SIZE=$(numfmt --to=iec --suffix=B "$SIZE_BYTES" 2>/dev/null || echo "n/a")
           fi
           [ -f "./$CHAPTERS_FILE" ] && rclone copy "./$CHAPTERS_FILE" "$DEST" "${ROOT[@]}" --tpslimit 2 -v
@@ -227,7 +247,9 @@ jobs:
           if [ -d "shorts_out" ] && [ "$(ls -A shorts_out 2>/dev/null)" ]; then
             rclone copy "./shorts_out/" "${DEST}Shorts/" "${ROOT[@]}" --transfers 1 --tpslimit 2 -v
           fi
-          DRIVE_LINK=$(rclone link "gdrive:$OUT_FILE" "${ROOT[@]}" 2>/dev/null || echo "")
+          DRIVE_LINK=""
+          # Alternative destinations remain private; do not create public sharing links.
+          if [ -z "${NEXUS_OUTPUT_DEST:-}" ]; then DRIVE_LINK=$(rclone link "gdrive:$OUT_FILE" "${ROOT[@]}" 2>/dev/null || echo ""); fi
           QC_SUMMARY=$(jq -r '"\(.duration_formatted) • \(.integrated_lufs) LUFS"' qc_report.json 2>/dev/null || echo "OK")
           SHORTS_COUNT=$(ls -1 shorts_out/*.mp4 2>/dev/null | wc -l | tr -d ' ')
           echo "DRIVE_LINK=$DRIVE_LINK" >> $GITHUB_ENV
