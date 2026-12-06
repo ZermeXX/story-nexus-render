@@ -81,6 +81,7 @@ jobs:
           GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
         run: |
           mkdir -p ~/.config/rclone
+          umask 077
           if [ -n "$RCLONE_CONFIG_B64" ]; then
             if echo "$RCLONE_CONFIG_B64" | grep -q "\[gdrive\]"; then
               printf "%s\n" "$RCLONE_CONFIG_B64" > ~/.config/rclone/rclone.conf
@@ -323,10 +324,10 @@ jobs:
           if [ -n "${NEXUS_OUTPUT_DEST:-}" ]; then ROOT_ARGS=(); DEST_DIR="${NEXUS_OUTPUT_DEST%/}/_RENDER_OUTPUT_${PROJECT_NAME}"; if [ "$RENDER_MODE" = preview ]; then DEST_DIR="${DEST_DIR}_PREVIEW"; fi; fi
           # Pacing против Google anti-bot троттлинга: 1 transfer, лимит tps, крупный chunk.
           PACE=(--transfers 1 --checkers 2 --tpslimit 4 --tpslimit-burst 4
-                --drive-chunk-size 256M --drive-upload-cutoff 256M
                 --timeout 10m --contimeout 60s
                 --retries 5 --retries-sleep 20s --low-level-retries 10
                 --stats-one-line)
+          if [ -z "${NEXUS_OUTPUT_DEST:-}" ]; then PACE+=(--drive-chunk-size 256M --drive-upload-cutoff 256M); fi
           upload() {  # upload <local-file> <required:1|0>
             local src="$1" required="$2" attempt=1 max=4
             if [ ! -f "$src" ]; then
