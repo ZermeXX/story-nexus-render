@@ -39,6 +39,11 @@ jobs:
             printf '%s' "$RCLONE_DATA" | base64 -d > ~/.config/rclone/rclone.conf
           fi
           test -s ~/.config/rclone/rclone.conf
+      - name: Attach isolated Blomp configuration
+        if: inputs.output_provider == 'blomp'
+        env:
+          BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+        run: python3 configure_blomp.py
       - name: Test private write, read, delete and capacity
         id: probe
         env:
