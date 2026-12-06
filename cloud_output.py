@@ -7,19 +7,17 @@ import tempfile
 import uuid
 from pathlib import Path
 
-REMOTES = {"mega": "mega", "koofr": "koofr", "r2": "r2", "webdav": "webdav"}
+REMOTES = {"mega": "mega", "koofr": "koofr", "blomp": "blomp", "webdav": "webdav"}
 
 def target(provider, path):
     if provider == "drive":
         return ""
     if provider not in REMOTES:
         raise ValueError("Unsupported output provider")
-    if not isinstance(path, str) or len(path) > 240 or not re.fullmatch(r"[A-Za-z0-9 _./-]+", path):
+    if not isinstance(path, str) or len(path) > 240 or not re.fullmatch(r"[A-Za-z0-9 _./@+-]+" if provider == "blomp" else r"[A-Za-z0-9 _./-]+", path):
         raise ValueError("Output path must contain only letters, digits, spaces, underscores, dots, dashes and slashes")
     if any(p in ("", ".", "..") or p.strip() != p for p in path.split("/")):
         raise ValueError("Invalid output path segment")
-    if provider == "r2" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", path.split("/")[0]):
-        raise ValueError("R2 path must start with a valid bucket name")
     return REMOTES[provider] + ":" + path
 
 def rclone(*args, timeout=120):
