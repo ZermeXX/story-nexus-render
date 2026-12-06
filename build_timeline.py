@@ -391,9 +391,13 @@ def main():
             "-c:a", "aac", "-b:a", a_bitrate, "-ar", "48000"]
     streamed = False
     if est > free * 0.7:
-        rc = ["rclone", "rcat", f"gdrive:{out_filename}", "--drive-chunk-size", "128M"]
-        if folder_id:
-            rc += ["--drive-root-folder-id", folder_id]
+        output_dest = os.environ.get("NEXUS_OUTPUT_DEST", "")
+        if output_dest:
+            rc = ["rclone", "rcat", f"{output_dest.rstrip('/')}/{out_filename}"]
+        else:
+            rc = ["rclone", "rcat", f"gdrive:{out_filename}", "--drive-chunk-size", "128M"]
+            if folder_id:
+                rc += ["--drive-root-folder-id", folder_id]
         p1 = subprocess.Popen(base + ["-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "pipe:1"], stdout=subprocess.PIPE)
         p2 = subprocess.Popen(rc, stdin=p1.stdout)
         p1.stdout.close()
