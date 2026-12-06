@@ -1,0 +1,31 @@
+name: Blomp MP4 smoke test
+run-name: Blomp S3 five-second MP4
+on:
+  workflow_dispatch:
+    inputs:
+      output_path:
+        description: 'Blomp bucket/Histoviva/Exports (existing authorized path)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg and rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rclone
+      - name: Render five seconds, upload to Blomp S3, download and verify
+        env:
+          BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+          OUTPUT_PATH: ${{ inputs.output_path }}
+        run: python3 blomp_video_smoke.py
+      - name: Save downloaded synthetic test video and integrity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: blomp-mp4-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: blomp-smoke-result/
+          if-no-files-found: error
+          retention-days: 7
