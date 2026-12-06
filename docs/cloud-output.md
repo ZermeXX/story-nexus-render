@@ -48,3 +48,8 @@ no_check_bucket = true
 
 ## Откат
 Выберите Google Drive. Старые workflow dispatch без дополнительных inputs продолжают использовать стандартный маршрут. В случае ошибки проверьте отчёт конкретного запуска; не запускайте дорогой рендер повторно без проверки конфигурации.
+
+
+## Verified Blomp S3 MP4 roundtrip — 2026-12-06
+
+At renderer commit `3118cdcaba2ac3e5d720f28c3d07a8c9b38dea0d`, the manual [Blomp MP4 smoke test](https://github.com/ZermeXX/story-nexus-render/actions/runs/47701100660), [CI #103](https://github.com/ZermeXX/story-nexus-render/actions/runs/47700961730) and [regression #95](https://github.com/ZermeXX/story-nexus-render/actions/runs/47700961799) completed successfully. The smoke job reported real S3 upload and download verified, matching SHA-256 and full audio/video decoding. Synthetic MP4: 5.0 s, 1280x720, H.264/AAC, 1,730,458 bytes. SHA-256: `27cb8cf9798b48ff2ace6bd634076a207aee9d7e23ecf7aeb94785395df904c6`. [Downloaded video and integrity report artifact](https://github.com/ZermeXX/story-nexus-render/actions/runs/47701100660/artifacts/16008668187) (expires 2026-12-13). This establishes the Blomp roundtrip, not a new Google Drive test or a production-length render. Keep existing Google Drive configuration and explicit provider selection; never expose credentials in browser payloads or logs.
