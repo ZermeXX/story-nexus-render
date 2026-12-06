@@ -53,6 +53,22 @@ class BlompSecretTests(unittest.TestCase):
             with self.assertRaises(ValueError):append_blomp(file,fragment)
             self.assertEqual(file.read_text(),before)
             self.assertEqual(file.stat().st_mode & 0o777,0o600)
+    def test_s3_preserves_drive_and_restricts_endpoint(self):
+        from configure_blomp import append_blomp
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        fragment = "[blomp]\ntype = s3\nprovider = Other\nenv_auth = false\naccess_key_id = fixture-id\nsecret_access_key = fixture-secret\nendpoint = https://storage.blomp.com\nregion = us-east-1\nforce_path_style = true\nno_check_bucket = true\n"
+        drive = "[gdrive]\ntype = drive\ntoken = example\n"
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp)/"rclone.conf"
+            file.write_text(drive)
+            for invalid in (fragment.replace("storage.blomp.com","example.org"), fragment.replace("force_path_style = true","force_path_style = false"), fragment.replace("fixture-secret","YOUR_SECRET_ACCESS_KEY"), fragment+"disable_checksum = true\n"):
+                with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                    append_blomp(file,invalid)
+                self.assertEqual(file.read_text(),drive)
+            self.assertTrue(append_blomp(file,fragment))
+            self.assertEqual(file.read_text(),drive+"\n"+fragment)
+            self.assertEqual(file.stat().st_mode & 0o777,0o600)
     def test_rejects_other_sections_and_insecure_auth(self):
         from configure_blomp import append_blomp
         from tempfile import TemporaryDirectory
