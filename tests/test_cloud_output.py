@@ -35,4 +35,34 @@ class OutputCloudTests(unittest.TestCase):
         self.assertIsNone(result["free_bytes"])
         self.assertEqual(result["capacity"],"unknown")
 
+class BlompSecretTests(unittest.TestCase):
+    def test_preserves_drive(self):
+        from configure_blomp import append_blomp
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as tmp:
+            file=Path(tmp)/"rclone.conf"
+            drive="[gdrive]\ntype = drive\ntoken = example\n"
+            fragment="[blomp]\ntype = swift\nauth = https://authenticate.blomp.com/v2.0/\nuser = fixture\nkey = fixture\n"
+            file.write_text(drive)
+            self.assertFalse(append_blomp(file,""))
+            self.assertEqual(file.read_text(),drive)
+            self.assertTrue(append_blomp(file,fragment))
+            self.assertEqual(file.read_text(),drive+"\n"+fragment)
+            before=file.read_text()
+            with self.assertRaises(ValueError):append_blomp(file,fragment)
+            self.assertEqual(file.read_text(),before)
+            self.assertEqual(file.stat().st_mode & 0o777,0o600)
+    def test_rejects_other_sections_and_insecure_auth(self):
+        from configure_blomp import append_blomp
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as tmp:
+            file=Path(tmp)/"rclone.conf"
+            file.write_text("[gdrive]\ntype = drive\n")
+            for fragment in ("[gdrive]\ntype = drive", "[blomp]\ntype = s3", "[blomp]\ntype = swift\nauth = http://authenticate.blomp.com", "[blomp]\ntype = swift\nauth = https://authenticate.blomp.com\n[gdrive]\ntype=drive"):
+                with self.subTest(fragment=fragment),self.assertRaises(ValueError):
+                    append_blomp(file,fragment)
+            self.assertEqual(file.read_text(),"[gdrive]\ntype = drive\n")
+
 if __name__=="__main__":unittest.main()
