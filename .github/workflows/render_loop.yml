@@ -71,6 +71,11 @@ jobs:
           fi
           chmod 600 ~/.config/rclone/rclone.conf
           rclone listremotes
+      - name: Attach isolated Blomp configuration
+        if: inputs.output_provider == 'blomp'
+        env:
+          BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+        run: python3 configure_blomp.py
       - name: Check output cloud
         env:
           OUTPUT_PROVIDER: ${{ inputs.output_provider }}
