@@ -58,7 +58,13 @@ jobs:
           CUSTOM_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
         run: |
           mkdir -p ~/.config/rclone
-          printf "%s\n" "$RCLONE_CONF_DATA" > ~/.config/rclone/rclone.conf
+          umask 077
+          if printf '%s' "$RCLONE_CONF_DATA" | grep -q '^\['; then
+            printf '%s\n' "$RCLONE_CONF_DATA" > ~/.config/rclone/rclone.conf
+          else
+            printf '%s' "$RCLONE_CONF_DATA" | base64 -d > ~/.config/rclone/rclone.conf
+          fi
+          test -s ~/.config/rclone/rclone.conf
           if [ -n "$CUSTOM_CLIENT_ID" ] && [ -n "$CUSTOM_CLIENT_SECRET" ]; then
             echo "RCLONE_DRIVE_CLIENT_ID=$CUSTOM_CLIENT_ID" >> $GITHUB_ENV
             echo "RCLONE_DRIVE_CLIENT_SECRET=$CUSTOM_CLIENT_SECRET" >> $GITHUB_ENV
@@ -222,12 +228,13 @@ jobs:
           OUT_FILE=$(cat final_output_name.txt)
           CHAPTERS_FILE=$(cat final_chapters_name.txt 2>/dev/null || echo "")
           FOLDER_ID=$(jq -r '.cloud_export.target_folder_id // .gdriveFolderId // empty' manifest.json 2>/dev/null || true)
-          RCLONE_FLAGS=(--drive-chunk-size 128M --drive-upload-cutoff 128M --transfers 1 --checkers 2
+          RCLONE_FLAGS=(--transfers 1 --checkers 2
                         --tpslimit 2 --tpslimit-burst 4 --timeout 15m --contimeout 60s
                         --retries 3 --low-level-retries 5 --stats 30s -v)
           ROOT=(); DEST="gdrive:AetherFlow_Output/"
           if [ -n "$FOLDER_ID" ]; then ROOT=(--drive-root-folder-id "$FOLDER_ID"); DEST="gdrive:"; fi
           if [ -n "${NEXUS_OUTPUT_DEST:-}" ]; then ROOT=(); DEST="${NEXUS_OUTPUT_DEST%/}/"; fi
+          if [ -z "${NEXUS_OUTPUT_DEST:-}" ]; then RCLONE_FLAGS+=(--drive-chunk-size 128M --drive-upload-cutoff 128M); fi
           MASTER_DEST="${DEST}$OUT_FILE"
           if [ -f "./$OUT_FILE" ]; then
             echo "=== Uploading local master $OUT_FILE ==="
@@ -237,6 +244,7 @@ jobs:
             rclone copy "./output/$OUT_FILE" "$DEST" "${ROOT[@]}" "${RCLONE_FLAGS[@]}"
             FILE_SIZE=$(du -h "./output/$OUT_FILE" | cut -f1)
           else
+            test -f stream_uploaded.flag || { echo "::error::Master file missing"; exit 1; }
             echo "Master was stream-uploaded by pipeline (rclone rcat) — skipping video upload."
             SIZE_BYTES=$(rclone size "$MASTER_DEST" "${ROOT[@]}" --json 2>/dev/null | jq -r '.bytes // 0')
             FILE_SIZE=$(numfmt --to=iec --suffix=B "$SIZE_BYTES" 2>/dev/null || echo "n/a")
