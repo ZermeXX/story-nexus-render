@@ -7,7 +7,7 @@ on:
         description: 'Unique request ID from Studio'
         required: true
       output_provider:
-        description: 'mega, koofr, r2, webdav'
+        description: 'mega, koofr, blomp, webdav'
         required: true
       output_path:
         description: 'Destination folder or bucket/prefix'
