@@ -12,6 +12,14 @@ on:
       output_path:
         description: 'Enter private (literal); actual path comes from BLOMP_CHECK_PATH secret'
         required: true
+      check_mode:
+        description: 'Read-only listing or explicit write probe'
+        required: true
+        type: choice
+        options:
+          - read_only
+          - write_probe
+        default: read_only
       output_required_bytes:
         description: 'Use 0 for connectivity-only check'
         required: false
@@ -28,10 +36,11 @@ jobs:
           RUN_BRANCH: ${{ github.ref }}
           CHECK_PROVIDER: ${{ inputs.output_provider }}
           CHECK_PATH_MARKER: ${{ inputs.output_path }}
+          CHECK_MODE: ${{ inputs.check_mode }}
           CHECK_REQUIRED: ${{ inputs.output_required_bytes }}
         run: |
           set -eu
-          if [ "$RUN_BRANCH" != "refs/heads/experiment/blomp-safe-diagnostics" ] || [ "$CHECK_PROVIDER" != "blomp" ] || [ "$CHECK_PATH_MARKER" != "private" ] || [ "${CHECK_REQUIRED:-0}" != "0" ]; then
+          if [ "$RUN_BRANCH" != "refs/heads/experiment/blomp-safe-diagnostics" ] || [ "$CHECK_PROVIDER" != "blomp" ] || [ "$CHECK_PATH_MARKER" != "private" ] || [ "${CHECK_REQUIRED:-0}" != "0" ] || { [ "$CHECK_MODE" != "read_only" ] && [ "$CHECK_MODE" != "write_probe" ]; }; then
             echo "CHECK_INPUT_INVALID"
             exit 1
           fi
@@ -44,7 +53,13 @@ jobs:
           BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
           BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
         run: python3 prepare_blomp_check.py
+      - name: Read-only Blomp container and prefix listing
+        if: inputs.check_mode == 'read_only'
+        env:
+          BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
+        run: python3 blomp_read_only.py
       - name: Check isolated private write read delete and capacity
+        if: inputs.check_mode == 'write_probe'
         env:
           BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
         run: |
