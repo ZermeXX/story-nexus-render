@@ -1,0 +1,13 @@
+{
+  "tested_head": "f7d5c48cece37715b6b377a25c2de6839a14f1e3",
+  "run_id": 49589189191,
+  "job_id": 152701486629,
+  "conclusion": "success",
+  "tests": 54,
+  "failures": 0,
+  "new_tests": 8,
+  "previous_tests": 46,
+  "seconds": 0.024,
+  "source": "original job log",
+  "scope": "synthetic session only"
+}
