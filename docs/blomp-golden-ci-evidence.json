@@ -1,0 +1,28 @@
+{
+  "studio": {
+    "head": "5975d45d39780be11892253ba4ae553ef1a54462",
+    "run": 49643147542,
+    "unit_job": 152895244821,
+    "tests": 41,
+    "expect_calls": 127,
+    "browser_job": 152895244157,
+    "widths": [
+      1600,
+      390
+    ],
+    "external": 0,
+    "page_errors": 0,
+    "sockets": 0
+  },
+  "renderer": {
+    "head": "d1cdb739a7c32f458bc5d08677deb222d39df4dc",
+    "run": 49643170157,
+    "job": 152895324702,
+    "tests": 55,
+    "seconds": 0.034
+  },
+  "fixtures_identical": true,
+  "shared_cases": 13,
+  "source": "original job logs",
+  "scope": "synthetic only"
+}
