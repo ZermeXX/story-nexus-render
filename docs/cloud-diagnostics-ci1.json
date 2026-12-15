@@ -1,0 +1,20 @@
+{
+  "baseline": "411085659a38ff76cbb5ff961cd3720c40addf39",
+  "run": 49514118494,
+  "job": 152436177176,
+  "tests": 6,
+  "classificationCases": 17,
+  "fail": 0,
+  "durationSeconds": 0.003,
+  "originalLogExcerpt": [
+    "2026-12-15T10:02:21.3793992Z test_categories (test_cloud_diagnostics.SafeDiagnostics.test_categories) ... ok",
+    "2026-12-15T10:02:21.3802640Z test_failed_write_never_verified (test_cloud_diagnostics.SafeDiagnostics.test_failed_write_never_verified) ... ok",
+    "2026-12-15T10:02:21.3805467Z test_local_exec_failure (test_cloud_diagnostics.SafeDiagnostics.test_local_exec_failure) ... ok",
+    "2026-12-15T10:02:21.3808664Z test_secret_never_in_error (test_cloud_diagnostics.SafeDiagnostics.test_secret_never_in_error) ... ok",
+    "2026-12-15T10:02:21.3811609Z test_success_unchanged (test_cloud_diagnostics.SafeDiagnostics.test_success_unchanged) ... ok",
+    "2026-12-15T10:02:21.3814125Z test_timeout_no_secret (test_cloud_diagnostics.SafeDiagnostics.test_timeout_no_secret) ... ok",
+    "2026-12-15T10:02:21.3816943Z Ran 6 tests in 0.003s",
+    "2026-12-15T10:02:21.3817646Z OK"
+  ],
+  "scope": "Mock-only; no actual Blomp connection or credential validity verified."
+}

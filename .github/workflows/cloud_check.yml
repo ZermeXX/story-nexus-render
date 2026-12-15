@@ -1,19 +1,19 @@
 name: Check cloud output
-run-name: Cloud check ${{ inputs.request_id }}
+run-name: Experimental Blomp connection check
 on:
   workflow_dispatch:
     inputs:
       request_id:
-        description: 'Unique request ID from Studio'
+        description: 'Use a non-private request label'
         required: true
       output_provider:
-        description: 'mega, koofr, blomp, webdav'
+        description: 'Use blomp only in this experimental branch'
         required: true
       output_path:
-        description: 'Destination folder or bucket/prefix'
+        description: 'Enter private (literal); actual path comes from BLOMP_CHECK_PATH secret'
         required: true
       output_required_bytes:
-        description: 'Estimated required bytes'
+        description: 'Use 0 for connectivity-only check'
         required: false
         default: '0'
 permissions:
@@ -23,43 +23,70 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Validate isolated manual invocation
+        env:
+          RUN_BRANCH: ${{ github.ref }}
+          CHECK_PROVIDER: ${{ inputs.output_provider }}
+          CHECK_PATH_MARKER: ${{ inputs.output_path }}
+          CHECK_REQUIRED: ${{ inputs.output_required_bytes }}
+        run: |
+          set -eu
+          if [ "$RUN_BRANCH" != "refs/heads/experiment/blomp-safe-diagnostics" ] || [ "$CHECK_PROVIDER" != "blomp" ] || [ "$CHECK_PATH_MARKER" != "private" ] || [ "${CHECK_REQUIRED:-0}" != "0" ]; then
+            echo "CHECK_INPUT_INVALID"
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - name: Install rclone
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
-      - name: Prepare rclone secrets
-        env:
-          RCLONE_DATA: ${{ secrets.RCLONE_CONFIG }}
-        run: |
-          set -eu
-          mkdir -p ~/.config/rclone
-          umask 077
-          if printf '%s' "$RCLONE_DATA" | grep -q '^\['; then
-            printf '%s\n' "$RCLONE_DATA" > ~/.config/rclone/rclone.conf
-          else
-            printf '%s' "$RCLONE_DATA" | base64 -d > ~/.config/rclone/rclone.conf
-          fi
-          test -s ~/.config/rclone/rclone.conf
-      - name: Attach isolated Blomp configuration
-        if: inputs.output_provider == 'blomp'
+      - name: Prepare Blomp-only temporary configuration
         env:
           BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
-        run: python3 configure_blomp.py
-      - name: Test private write, read, delete and capacity
-        id: probe
-        env:
-          OUTPUT_PROVIDER: ${{ inputs.output_provider }}
-          OUTPUT_PATH: ${{ inputs.output_path }}
-          OUTPUT_REQUIRED_BYTES: ${{ inputs.output_required_bytes }}
+          BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
         run: |
           python3 - <<'PY'
           import os
-          from cloud_output import check
-          report = check(os.environ["OUTPUT_PROVIDER"], os.environ["OUTPUT_PATH"], int(os.environ.get("OUTPUT_REQUIRED_BYTES") or "0"))
-          with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as f:
-              f.write("free_bytes=" + str(report["free_bytes"] if report["free_bytes"] is not None else "unknown") + "\n")
+          from pathlib import Path
+          from configure_blomp import append_blomp
+          from cloud_output import target
+          try:
+              fragment = os.environ["BLOMP_FRAGMENT"]
+              path = os.environ["BLOMP_CHECK_PATH"]
+              if not fragment.strip() or not path.strip():
+                  raise ValueError()
+              target("blomp", path)
+              config = Path.home() / ".config/rclone/rclone.conf"
+              if config.exists():
+                  raise ValueError()
+              if not append_blomp(config, fragment):
+                  raise ValueError()
+          except Exception:
+              print("BLOMP_PRIVATE_CONFIG_INVALID_OR_MISSING")
+              raise SystemExit(1) from None
+          print("BLOMP_PRIVATE_CONFIG_READY")
           PY
-      - name: "Cloud free bytes: ${{ steps.probe.outputs.free_bytes }}"
-        run: echo "Cloud connection verified."
+      - name: Check isolated private write read delete and capacity
+        env:
+          BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from cloud_output import check
+          try:
+              check("blomp", os.environ["BLOMP_CHECK_PATH"], 0)
+          except RuntimeError as exc:
+              message = str(exc)
+              if re.fullmatch(r"rclone operation failed: (?:listremotes|copyto|cat|deletefile|about|other) \[(?:AUTH_FAILED|QUOTA_EXCEEDED|CONTAINER_NOT_FOUND|ACCESS_DENIED|ENDPOINT_ERROR|CONFIG_ERROR|CONFIG_OR_USAGE_ERROR|DIRECTORY_NOT_FOUND|FILE_NOT_FOUND|TEMPORARY_ERROR|TRANSFER_LIMIT|TIME_LIMIT|UNKNOWN_ERROR); exit=-?\d+\]", message) or re.fullmatch(r"rclone operation failed: (?:listremotes|copyto|cat|deletefile|about|other) \[(?:TIMEOUT|LOCAL_EXEC_ERROR)\]", message):
+                  print(message)
+              elif message == "Probe contents differ":
+                  print("PROBE_CONTENT_MISMATCH")
+              else:
+                  print("CLOUD_CHECK_FAILED")
+              raise SystemExit(1) from None
+          except Exception:
+              print("CLOUD_CHECK_INVALID_OR_UNEXPECTED")
+              raise SystemExit(1) from None
+          PY
       - name: Remove local config
         if: always()
         run: rm -f ~/.config/rclone/rclone.conf
