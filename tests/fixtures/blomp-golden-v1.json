@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "request_id": "12345678-1234-4234-8234-123456789abc",
+  "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+  "run_id": 42,
+  "required_bytes": 100,
+  "cases": [
+    {
+      "name": "read",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": true,
+      "tsReportState": "listing_verified",
+      "capacity": false
+    },
+    {
+      "name": "write_unknown",
+      "mode": "write_probe",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "write_probe",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "provider": "blomp",
+          "connection": "verified",
+          "required_bytes": 0,
+          "free_bytes": null,
+          "capacity": "unknown"
+        }
+      },
+      "python": true,
+      "tsReportState": "probe_verified",
+      "capacity": false
+    },
+    {
+      "name": "write_known",
+      "mode": "write_probe",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "write_probe",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "provider": "blomp",
+          "connection": "verified",
+          "required_bytes": 0,
+          "free_bytes": 200,
+          "capacity": "sufficient"
+        }
+      },
+      "python": true,
+      "tsReportState": "probe_verified",
+      "capacity": true
+    },
+    {
+      "name": "wrong_uuid",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abd",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "wrong_sha",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "wrong_workflow",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 1,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "rerun",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 2,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "opposite_mode",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "write_probe",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "provider": "blomp",
+          "connection": "verified",
+          "required_bytes": 0,
+          "free_bytes": null,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "missing_synthetic",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": false,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "false_write",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": true,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "invalid_capacity",
+      "mode": "write_probe",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "write_probe",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "provider": "blomp",
+          "connection": "verified",
+          "required_bytes": 0,
+          "free_bytes": -1,
+          "capacity": "sufficient"
+        }
+      },
+      "python": false,
+      "tsReportState": "unverified",
+      "capacity": false
+    },
+    {
+      "name": "extra_report",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "s3",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown",
+          "extra": "fixture"
+        }
+      },
+      "python": false,
+      "tsReportState": "listing_verified",
+      "capacity": false
+    },
+    {
+      "name": "swift_variant",
+      "mode": "read_only",
+      "envelope": {
+        "version": 1,
+        "synthetic": true,
+        "request_id": "12345678-1234-4234-8234-123456789abc",
+        "mode": "read_only",
+        "repository": "ZermeXX/story-nexus-render",
+        "workflow_id": 443292694,
+        "workflow_path": ".github/workflows/cloud_check.yml",
+        "branch": "experiment/blomp-safe-diagnostics",
+        "head_sha": "b35d650537706d213eb2c0eddfa2ffe6c6eace89",
+        "run_id": 42,
+        "run_attempt": 1,
+        "report": {
+          "mode": "read_only",
+          "backend": "swift",
+          "container_listing": "LIST_OK",
+          "prefix_listing": "LIST_OK",
+          "write_verified": false,
+          "object_read_verified": false,
+          "capacity": "unknown"
+        }
+      },
+      "python": false,
+      "tsReportState": "listing_verified",
+      "capacity": false
+    }
+  ]
+}
