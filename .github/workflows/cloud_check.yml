@@ -39,31 +39,11 @@ jobs:
       - name: Install rclone
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
       - name: Prepare Blomp-only temporary configuration
+        id: blomp_prepare
         env:
           BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
           BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from configure_blomp import append_blomp
-          from cloud_output import target
-          try:
-              fragment = os.environ["BLOMP_FRAGMENT"]
-              path = os.environ["BLOMP_CHECK_PATH"]
-              if not fragment.strip() or not path.strip():
-                  raise ValueError()
-              target("blomp", path)
-              config = Path.home() / ".config/rclone/rclone.conf"
-              if config.exists():
-                  raise ValueError()
-              if not append_blomp(config, fragment):
-                  raise ValueError()
-          except Exception:
-              print("BLOMP_PRIVATE_CONFIG_INVALID_OR_MISSING")
-              raise SystemExit(1) from None
-          print("BLOMP_PRIVATE_CONFIG_READY")
-          PY
+        run: python3 prepare_blomp_check.py
       - name: Check isolated private write read delete and capacity
         env:
           BLOMP_CHECK_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
@@ -88,5 +68,5 @@ jobs:
               raise SystemExit(1) from None
           PY
       - name: Remove local config
-        if: always()
+        if: always() && steps.blomp_prepare.outcome == 'success'
         run: rm -f ~/.config/rclone/rclone.conf
