@@ -1,0 +1,13 @@
+{
+  "tested_head": "59aa705234eeefdb82015b9d038a0053a4ea3cc1",
+  "run_id": 49588648194,
+  "job_id": 152699521248,
+  "conclusion": "success",
+  "tests": 46,
+  "new_tests": 9,
+  "previous_tests": 37,
+  "failures": 0,
+  "seconds": 0.023,
+  "scope": "synthetic metadata and local archive only",
+  "source": "original GitHub job log"
+}
