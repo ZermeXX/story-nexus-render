@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-15",
+  "scope": "experimental branch basic S3 acceptance only",
+  "tested_commit": "1f356ff2bb6d4832423d39ac424c1d39fefe3f4c",
+  "branch": "experiment/blomp-safe-diagnostics",
+  "offline": {
+    "run_id": 49553407295,
+    "job_id": 152573471994,
+    "tests": 28,
+    "failures": 0,
+    "seconds": 0.012,
+    "conclusion": "success"
+  },
+  "read_only": {
+    "run_id": 49559033039,
+    "job_id": 152593359242,
+    "conclusion": "success",
+    "report": {
+      "mode": "read_only",
+      "backend": "s3",
+      "container_listing": "LIST_OK",
+      "prefix_listing": "LIST_OK",
+      "write_verified": false,
+      "object_read_verified": false,
+      "capacity": "unknown"
+    }
+  },
+  "write_probe": {
+    "run_id": 49566536427,
+    "job_id": 152620213179,
+    "conclusion": "success",
+    "report": {
+      "provider": "blomp",
+      "connection": "verified",
+      "free_bytes": null,
+      "required_bytes": 0,
+      "capacity": "unknown"
+    },
+    "probe_bytes": 28,
+    "operations": [
+      "copyto",
+      "cat",
+      "exact content comparison",
+      "deletefile"
+    ],
+    "operation_evidence": "Inferred from tested check() control flow and final verified report, not individual log markers; deletion command succeeded, independent absence check not performed.",
+    "local_config_cleanup": "success"
+  },
+  "limitations": [
+    "Capacity unknown: no positive size requirement validated",
+    "No large-video transfer or MP4 validation in these runs",
+    "No production Studio integration or renderer run",
+    "Partial failed upload or failed deletion can leave a probe"
+  ],
+  "main_unchanged": "b956c8a0250f13ef43db085768deb03787fe36c3",
+  "studio_audit_commit": "f532db7c0ce2c8ba52389ba4f606d4517bed381b",
+  "source": "GitHub Actions API and original job logs inspected in preceding conversation; no new cloud probes"
+}
