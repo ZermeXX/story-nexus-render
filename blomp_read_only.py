@@ -2,9 +2,27 @@
 import configparser
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from cloud_output import target, classify_rclone_error
+
+def classify_listing_error(stderr, returncode):
+    """Specific S3 hints take precedence over generic HTTP errors."""
+    message = stderr or ""
+    rules = (
+        ("S3_INVALID_ACCESS_KEY_ID", r"\bInvalidAccessKeyId\b"),
+        ("S3_SIGNATURE_MISMATCH", r"\bSignatureDoesNotMatch\b"),
+        ("S3_TOKEN_EXPIRED", r"\bExpiredToken\b"),
+        ("S3_INVALID_TOKEN", r"\bInvalidToken\b"),
+        ("S3_CLOCK_SKEW", r"\bRequestTimeTooSkewed\b"),
+    )
+    for category, pattern in rules:
+        if re.search(pattern, message, re.IGNORECASE):
+            return category
+    if re.search(r"\b(?:status\s*(?:code)?\s*[:= ]+|http[/0-9. ]+|response\s+code\s*[:= ]+)401\b", message, re.IGNORECASE):
+        return "HTTP_401"
+    return classify_rclone_error(stderr, returncode)
 
 def list_status(dest):
     # Fixed command, bounded time/retries; listing contents are never printed or retained.
@@ -21,7 +39,7 @@ def list_status(dest):
         return "LOCAL_EXEC_ERROR"
     if result.returncode == 0:
         return "LIST_OK"
-    return classify_rclone_error(result.stderr, result.returncode)
+    return classify_listing_error(result.stderr, result.returncode)
 
 def diagnose(config, path):
     cfg = configparser.ConfigParser(interpolation=None)

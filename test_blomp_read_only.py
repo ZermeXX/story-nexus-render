@@ -85,5 +85,35 @@ class ReadOnlyTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(), 1)
 
+    @patch("blomp_read_only.subprocess.run")
+    def test_specific_auth_codes_precede_http_status(self, run):
+        for message, expected in (
+            ("InvalidAccessKeyId: SYNTHETIC_SECRET status code: 403", "S3_INVALID_ACCESS_KEY_ID"),
+            ("SignatureDoesNotMatch: SYNTHETIC_SECRET StatusCode: 403", "S3_SIGNATURE_MISMATCH"),
+            ("ExpiredToken: SYNTHETIC_SECRET HTTP/1.1 401", "S3_TOKEN_EXPIRED"),
+            ("InvalidToken: SYNTHETIC_SECRET", "S3_INVALID_TOKEN"),
+            ("RequestTimeTooSkewed: SYNTHETIC_SECRET", "S3_CLOCK_SKEW"),
+            ("status code: 401 SYNTHETIC_SECRET", "HTTP_401"),
+            ("StatusCode: 401 SYNTHETIC_SECRET", "HTTP_401"),
+            ("HTTP/1.1 401 SYNTHETIC_SECRET", "HTTP_401"),
+            ("Unauthorized SYNTHETIC_SECRET", "AUTH_FAILED"),
+            ("AccessDenied SYNTHETIC_SECRET", "ACCESS_DENIED"),
+            ("unrecognised error SYNTHETIC_SECRET", "UNKNOWN_ERROR"),
+        ):
+            with self.subTest(expected=expected):
+                run.return_value = subprocess.CompletedProcess([], 1, None, message)
+                self.assertEqual(list_status("blomp:private"), expected)
+
+    @patch("blomp_read_only.subprocess.run")
+    def test_auth_report_contains_only_safe_categories(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, None, "SignatureDoesNotMatch SYNTHETIC_SECRET")
+        report = diagnose(self.config, "private-bucket/private-prefix")
+        self.assertEqual(report["container_listing"], "S3_SIGNATURE_MISMATCH")
+        self.assertEqual(report["prefix_listing"], "S3_SIGNATURE_MISMATCH")
+        self.assertFalse(report["write_verified"])
+        self.assertFalse(report["object_read_verified"])
+        self.assertNotIn("SYNTHETIC", json.dumps(report))
+        self.assertNotIn("private-bucket", json.dumps(report))
+
 if __name__ == "__main__":
     unittest.main()
