@@ -10,5 +10,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Offline mock tests (no credentials or cloud operations)
-        run: python3 -m unittest -v test_cloud_diagnostics test_prepare_blomp_check test_blomp_read_only test_blomp_correlation_fixture
+        run: python3 -m unittest -v test_cloud_diagnostics test_prepare_blomp_check test_blomp_read_only test_blomp_correlation_fixture test_blomp_metadata_mock
