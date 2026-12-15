@@ -20,11 +20,34 @@ def target(provider, path):
         raise ValueError("Invalid output path segment")
     return REMOTES[provider] + ":" + path
 
+def classify_rclone_error(stderr, returncode):
+    """Return fixed labels only; never interpolate remote text into an exception."""
+    message = (stderr or "").lower()
+    rules = (
+        ("AUTH_FAILED", r"\b(invalidaccesskeyid|signaturedoesnotmatch|expiredtoken|invalidtoken|unauthorized|authentication failed|can't find authversion)\b|(?:status(?: code)?[:= ]+|http[/0-9. ]+|response code[:= ]+)401\b"),
+        ("QUOTA_EXCEEDED", r"\b(quotaexceeded|storagequotaexceeded|insufficientstorage|quota exceeded|storage limit exceeded|insufficient storage)\b|(?:status(?: code)?[:= ]+|http[/0-9. ]+|response code[:= ]+)507\b"),
+        ("CONTAINER_NOT_FOUND", r"\b(nosuchbucket|container not found|bucket not found)\b"),
+        ("ACCESS_DENIED", r"\b(accessdenied|access denied|forbidden|permission denied)\b|(?:status(?: code)?[:= ]+|http[/0-9. ]+|response code[:= ]+)403\b"),
+        ("ENDPOINT_ERROR", r"\b(no such host|connection refused|connection reset|i/o timeout|tls handshake timeout|certificate verify failed|network is unreachable|dial tcp|x509:)\b"),
+        ("CONFIG_ERROR", r"\b(didn't find section in config file|failed to read config file|unknown backend|unknown flag)\b"),
+    )
+    for category, pattern in rules:
+        if re.search(pattern, message):
+            return category
+    return {2: "CONFIG_OR_USAGE_ERROR", 3: "DIRECTORY_NOT_FOUND", 4: "FILE_NOT_FOUND", 5: "TEMPORARY_ERROR", 8: "TRANSFER_LIMIT", 10: "TIME_LIMIT"}.get(returncode, "UNKNOWN_ERROR")
+
 def rclone(*args, timeout=120):
-    # Do not print credentials or raw remote errors into public CI logs.
-    result = subprocess.run(["rclone", *args], capture_output=True, text=True, timeout=timeout)
+    # Never publish raw stdout/stderr, arguments, paths or remote credentials on failure.
+    operation = args[0] if args and args[0] in {"listremotes", "copyto", "cat", "deletefile", "about"} else "other"
+    try:
+        result = subprocess.run(["rclone", *args], capture_output=True, text=True, timeout=timeout, errors="replace")
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("rclone operation failed: " + operation + " [TIMEOUT]") from None
+    except OSError:
+        raise RuntimeError("rclone operation failed: " + operation + " [LOCAL_EXEC_ERROR]") from None
     if result.returncode:
-        raise RuntimeError("rclone operation failed: " + args[0])
+        category = classify_rclone_error(result.stderr, result.returncode)
+        raise RuntimeError(f"rclone operation failed: {operation} [{category}; exit={result.returncode}]")
     return result.stdout
 
 def check(provider, path, required=0):

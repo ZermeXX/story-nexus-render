@@ -1,0 +1,14 @@
+name: Offline cloud diagnostics
+on:
+  push:
+    branches: [experiment/blomp-safe-diagnostics]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Offline mock tests (no credentials or cloud operations)
+        run: python3 -m unittest -v test_cloud_diagnostics
