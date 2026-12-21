@@ -1,0 +1,101 @@
+name: Native Nexus Blomp physical acceptance
+on:
+  push:
+    branches: [experiment/blomp-native-acceptance]
+    paths: ['.github/workflows/nexus-blomp-native-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'ZermeXX/story-nexus-render' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ZermeXX/story-nexus-studio
+          ref: 01110f789e3b0367c512f44d5ab4890ccfd062c2
+          path: studio
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ZermeXX/story-nexus-render
+          ref: cdde33c74eb58f8ed78b43005bca23a2036c6724
+          path: pinned-renderer
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg rclone
+      - name: Check existing private scope and storage headroom before any write
+        env:
+          BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+          EXISTING_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          from configure_blomp import append_blomp
+          path=os.environ["EXISTING_PATH"].strip().removeprefix("blomp:").strip("/")
+          bucket=path.split("/")[0]
+          if hashlib.sha256(bucket.encode()).hexdigest()!="44eb01a4d35833360c969415acdb2a5ef8e7bcd00c4a32397c0f42f2b692acc4":raise SystemExit("BLOMP_EXISTING_SCOPE_MISMATCH")
+          root=bucket+"/Histoviva"
+          cfg=Path(os.environ["RUNNER_TEMP"])/"blomp-native.conf"
+          if not append_blomp(cfg,os.environ["BLOMP_FRAGMENT"]):raise SystemExit("BLOMP_CONFIG_MISSING")
+          def size(target):
+              p=subprocess.run(["rclone","--config",str(cfg),"size","blomp:"+target,"--json","--contimeout","15s","--timeout","60s","--retries","1"],capture_output=True,text=True,timeout=120)
+              if p.returncode:raise SystemExit("BLOMP_CAPACITY_READ_FAILED")
+              n=json.loads(p.stdout)["bytes"]
+              if not isinstance(n,int) or n<0:raise SystemExit("BLOMP_CAPACITY_INVALID")
+              return n
+          usage=size(bucket);prefix=size(root)
+          headroom=8_000_000_000
+          if usage+headroom>120_000_000_000 or prefix>usage:raise SystemExit("BLOMP_FREE_CAPACITY_BLOCKED")
+          print("::add-mask::"+bucket);print("::add-mask::"+root)
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              f.write(f"NEXUS_BLOMP_ROOT={root}\nNEXUS_BLOMP_FREE_LIMIT_BYTES={prefix+headroom}\n")
+          print("BLOMP_CAPACITY_PASS: confirmed plan capacity, bounded 8 GB incremental root allowance")
+          PY
+      - name: Restore existing accepted fixture without voice synthesis
+        working-directory: studio
+        run: |
+          set -eu
+          bun install --frozen-lockfile
+          python3 deployment/histoviva-stage5-exact.py prepare deployment/fixtures/histoviva-stage5-synthetic.zip
+          bun deployment/histoviva-stage5-motion-fixture.mjs fixture
+      - name: Native upload, verified source download, UHD render, verified private MP4
+        working-directory: studio
+        env:
+          BLOMP_RCLONE_CONFIG: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+          NODE_ENV: production
+        run: |
+          set -eu
+          export NEXUS_UHD_RENDERER="$GITHUB_WORKSPACE/pinned-renderer"
+          export NEXUS_UHD_OUTPUT_DIR="$RUNNER_TEMP/nexus-output"
+          export NEXUS_UHD_WORK_DIR="$RUNNER_TEMP/nexus-work"
+          export NEXUS_QUOTA_DB="$RUNNER_TEMP/nexus-native-quota.sqlite"
+          mkdir -p "$NEXUS_UHD_OUTPUT_DIR" "$NEXUS_UHD_WORK_DIR" dist
+          node --import tsx server.ts > "$RUNNER_TEMP/native-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 35); do
+            if curl -s -o /dev/null http://127.0.0.1:3000/; then break; fi
+            sleep 1
+          done
+          python3 ../native_blomp_acceptance.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-blomp-receipt
+          path: studio/blomp-native-evidence/receipt.json
+          retention-days: 1
+          if-no-files-found: warn
+      - name: Remove temporary configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/blomp-native.conf"
