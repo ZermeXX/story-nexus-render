@@ -1,0 +1,69 @@
+name: Private master speech verification
+on:
+  push:
+    branches: [experiment/blomp-native-acceptance]
+    paths: ['.github/workflows/private-master-speech-qc.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ZermeXX/story-nexus-render' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install free CPU tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg rclone
+          python3 -m venv "$RUNNER_TEMP/qc-venv"
+          "$RUNNER_TEMP/qc-venv/bin/pip" -q install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          "$RUNNER_TEMP/qc-venv/bin/pip" -q install faster-whisper==1.1.1 transformers==4.46.3 'numpy<2' cryptography num2words
+      - name: Fetch private master and verify exact identity
+        env:
+          BLOMP_FRAGMENT: ${{ secrets.BLOMP_RCLONE_CONFIG }}
+          EXISTING_PATH: ${{ secrets.BLOMP_CHECK_PATH }}
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import hashlib,os,subprocess
+          from pathlib import Path
+          from configure_blomp import append_blomp
+          root=Path(os.environ['RUNNER_TEMP'])/'voynich-qc'
+          root.mkdir(mode=0o700)
+          cfg=root/'blomp.conf'
+          bucket=os.environ['EXISTING_PATH'].strip().removeprefix('blomp:').strip('/').split('/')[0]
+          if hashlib.sha256(bucket.encode()).hexdigest()!='44eb01a4d35833360c969415acdb2a5ef8e7bcd00c4a32397c0f42f2b692acc4':raise SystemExit('BLOMP_SCOPE_MISMATCH')
+          try:
+              if not append_blomp(cfg,os.environ['BLOMP_FRAGMENT']):raise SystemExit('BLOMP_CONFIG_MISSING')
+              remote='blomp:'+bucket+'/Histoviva/Voynich/Voice/The_Voynich_Manuscript_R2_Master_EN.wav'
+              p=subprocess.run(['rclone','--config',str(cfg),'copyto',remote,str(root/'master.wav'),'--contimeout','15s','--timeout','180s','--retries','2'],capture_output=True,timeout=300)
+              if p.returncode:raise SystemExit('BLOMP_FETCH_FAILED')
+              with (root/'master.wav').open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+              if digest!='109f6f07430bca5ac7213e4c58d7c91897a5d1b880833a9cd417386eaa79c226':raise SystemExit('MASTER_HASH_MISMATCH')
+              print('BLOMP_FETCH_AND_SHA256_PASS')
+          finally:
+              cfg.unlink(missing_ok=True)
+          PY
+      - name: Independent Whisper Small and Wav2Vec2 CTC
+        run: |
+          set -eu
+          umask 077
+          if "$RUNNER_TEMP/qc-venv/bin/python" production/private-speech-qc/recognize.py > "$RUNNER_TEMP/qc-private.log" 2>&1; then
+            grep -E '^(WHISPER_SMALL_COMPLETE|CTC_COMPLETE [0-9]+ [0-9]+)$' "$RUNNER_TEMP/qc-private.log"
+          else
+            echo 'PRIVATE_SPEECH_QC_FAILED; no private text in public logs'
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-speech-qc-sealed
+          path: ${{ runner.temp }}/voynich-qc/sealed/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove private working data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/voynich-qc" "$RUNNER_TEMP/qc-private.log"
