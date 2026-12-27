@@ -345,3 +345,8 @@ CI проверяет графы и тайм-математику; отдель�
 *Cloud 4K Production Pipeline · FFmpeg + rclone + GitHub Actions*
 
 </div>
+
+
+## HyperFrames: optional visual-asset stage
+
+See [the CPU-only HyperFrames adapter](hyperframes/README.md). Local asset rendering passed; production handoff is not accepted yet. The existing narrative and ambient pipelines remain unchanged.
