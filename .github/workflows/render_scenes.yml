@@ -236,6 +236,30 @@ jobs:
       - name: Preflight Asset Check
         run: |
           python3 assemble_scenes.py manifest.json --assets-dir assets --preflight
+      - name: Detect opt-in HyperFrames scenes
+        if: ${{ github.event.inputs.preflight_only != 'true' }}
+        id: hf
+        run: |
+          python3 - <<'PY'
+          import json, os
+          m=json.load(open("manifest.json"))
+          enabled=any("hyperframes" in e for e in (m.get("timeline") or m.get("scenes") or []))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("enabled="+str(enabled).lower()+"\n")
+          PY
+      - name: Set up Node for opt-in HyperFrames
+        if: steps.hf.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+      - name: Install pinned HyperFrames CPU dependencies
+        if: steps.hf.outputs.enabled == 'true'
+        env:
+          HYPERFRAMES_NO_TELEMETRY: '1'
+          DO_NOT_TRACK: '1'
+        run: |
+          npm ci --prefix hyperframes --no-audit --no-fund
+          hyperframes/node_modules/.bin/hyperframes browser ensure
       - name: Assemble Scenes with FFmpeg
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         run: |

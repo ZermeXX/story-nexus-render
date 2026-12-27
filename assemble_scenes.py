@@ -795,7 +795,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
         rate_args = ["-maxrate", f"{maxrate_mbps}M", "-bufsize", f"{bufsize_mbps}M"]
     run(["ffmpeg", "-y"] + inputs + ["-filter_complex", fc, "-map", "[v]", "-map", amix,
          "-c:v", "libx264", "-preset", preset, "-crf", str(crf)] + rate_args +
-        ["-pix_fmt", "yuv420p", "-g", str(fps * 2), "-keyint_min", str(fps * 2),
+        ["-pix_fmt", "yuv420p", "-r", str(fps), "-g", str(fps * 2), "-keyint_min", str(fps * 2),
          "-c:a", "aac", "-b:a", f"{audio_bitrate}k", "-ar", "48000", "-ac", "2", "-frames:v", str(frame_count), "-t", f"{dur:.9f}",
          "-movflags", "+faststart", str(out)])
     wall = (time.monotonic() - t_seg) / 60.0
@@ -912,6 +912,9 @@ def main():
 
     assets_dir = Path(args.assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
+    if any("hyperframes" in entry for entry in entries):
+        from hyperframes_stage import prepare
+        entries = prepare(entries, assets_dir, folder_id, fps, res_mode, resolve_asset, preflight=args.preflight)
     total_content = verify_assets(entries, assets_dir, folder_id, lt_cfg, sentence_pad,
                                   strict=str(manifest.get("manifest_version")) == "8.0", fps=fps)
     if args.preflight:

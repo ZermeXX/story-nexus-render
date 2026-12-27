@@ -34,7 +34,18 @@ The CLI requires a new output filename and an existing directory. It rejects inv
 Local synthetic fixture on Linux CPU/software capture:
 - 720p / 30 FPS / 60 frames / 2.0 s: physical decoded MP4 PASS; selected frames checked for highlight order and removal.
 - UHD 3840x2160 / 30 FPS / 30 frames / 1.0 s: physical decoded MP4 PASS; SHA-256 recorded by the CLI.
-- Existing FFmpeg asset preflight: PASS. Native segment assembly: FAIL on the local FFmpeg 7.1.6 environment, with remote cache disabled. Both HyperFrames input and a control generated directly by FFmpeg yield 60 frames but FFprobe reports video 1.966667 s (1800/59 fps) and audio 1.962 s; existing segment QC correctly rejects both. This is not a HyperFrames-specific failure. Until the target runner passes the native segment check, production handoff remains BLOCKED. The existing renderer is unchanged.
+- Resolved FFmpeg 7.1.6 local mux issue: explicit output `-r <fps>` restores exact duration and FPS for both HyperFrames and ordinary silent MP4. Existing segment QC and frame limits are unchanged.
+- Physical integrated stage: 720p, 60 frames/2 s, and UHD, 30 frames/1 s, at 30 FPS; native FFmpeg segment QC PASS and UHD fully decoded. Remote cache disabled; no source manifest modified.
 - Unit tests cover rectangle bounds, timing and aspect fit.
 
-No full documentary, private asset, archive scan, or actual master WAV was processed; no real cloud upload. No new Studio UI, manifest schema, automatic cloud dispatch or production renderer replacement. A successful target-runner native segment check and separate production acceptance are required before using this for a real scene. Clip duration is capped at 60 s, individual render timeout is 600 s. A 4K long scene or full movie has not been benchmarked on the user's machine; failure leaves the existing renderer available. Use only approved assets with documented rights.
+No full documentary, private asset, archive scan, or actual master WAV was processed; no real cloud upload. No automatic dispatch or production renderer replacement. A separate real-scene acceptance is required before using this for a production film. Clip duration is capped at 60 s, individual render timeout is 600 s. A 4K long scene or full movie has not been benchmarked on the user's machine; failure leaves the existing renderer available. Use only approved assets with documented rights.
+
+## Montage manifest bridge (main)
+
+Opt-in only: preserve the existing approved raster asset name and scene duration, and add the following scene metadata (example only):
+
+```json
+"hyperframes": {"version":"0.10.75","frames":60,"highlights":[[0.15,0.20,0.30,0.25,5,28]]}
+```
+
+The existing main `render_scenes.yml` installs pinned dependencies only when a non-preflight render contains opt-in scenes. Preflight validates the recipe and source scope without generating a clip. `assemble_scenes.py` creates uniquely named, validated MP4s inside the scoped assets directory, replacing only in-memory visual references and selecting native silent source policy. No mutation of source manifest, audio or boundary fields. Other scenes use the existing path. The older pinned preflight-only candidate does not implement this contract. Use the main workflow explicitly; do not bypass isolation or any authorization gate. Local rendering requires the separate install above. No real private cloud run has been performed.

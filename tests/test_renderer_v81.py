@@ -39,5 +39,17 @@ class RendererRegression(unittest.TestCase):
             with wave.open(str(root/"cta_001"/"cta.wav")) as f:
                 self.assertEqual(f.getnframes(),round(length*48000))
 
+    def test_native_silent_30fps_exact_mux(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            source=root/"silent.mp4"
+            subprocess.run(["ffmpeg","-v","error","-y","-f","lavfi","-i","testsrc2=size=320x180:rate=30","-t","2","-c:v","libx264","-pix_fmt","yuv420p",str(source)],check=True)
+            entry={"scene_id":"native-30","file_name":source.name,"duration_sec":2,"camera_policy":"native","video_duration_mode":"native","source_audio_enabled":False}
+            with patch.object(r,"cache_get",return_value=None), patch.object(r,"cache_put"):
+                out,length,_,_=r.build_segment(entry,2,root,"",320,180,30,"ultrafast",24,0,0,{"enabled":False},root)
+            self.assertEqual(length,2)
+            self.assertTrue(r.segment_is_valid(out,(2,320,180,30)))
+            self.assertEqual(r.probe(out)["video_frames"],60)
+
 if __name__ == "__main__":
     unittest.main()

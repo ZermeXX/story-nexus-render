@@ -349,4 +349,4 @@ CI проверяет графы и тайм-математику; отдель�
 
 ## HyperFrames: optional visual-asset stage
 
-See [the CPU-only HyperFrames adapter](hyperframes/README.md). Local asset rendering passed; production handoff is not accepted yet. The existing narrative and ambient pipelines remain unchanged.
+See [the CPU-only HyperFrames adapter](hyperframes/README.md). Local asset rendering and synthetic native FFmpeg scene handoff passed; real production acceptance remains required. The existing narrative and ambient pipelines remain unchanged.
