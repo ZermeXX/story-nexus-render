@@ -10,6 +10,10 @@ on:
         description: Run bounded synthetic Motion CPU acceptance
         type: boolean
         default: false
+      evidence_physical:
+        description: Run bounded synthetic Evidence CPU acceptance
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -29,7 +33,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_renderer_v81.py -v
 
   motion-physical:
-    if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[motion-acceptance]')) || (github.event_name == 'workflow_dispatch' && inputs.motion_physical) }}
+    if: ${{ (github.event_name == 'push' && (contains(github.event.head_commit.message, '[motion-acceptance]') || contains(github.event.head_commit.message, '[evidence-acceptance]'))) || (github.event_name == 'workflow_dispatch' && (inputs.motion_physical || inputs.evidence_physical)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -48,9 +52,19 @@ jobs:
           npm ci --prefix hyperframes --no-audit --no-fund
           hyperframes/node_modules/.bin/hyperframes browser ensure
       - name: Synthetic Motion physical acceptance
+        if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[motion-acceptance]')) || (github.event_name == 'workflow_dispatch' && inputs.motion_physical) }}
         run: |
           set -euo pipefail
           blocked=$(mktemp -d)
           printf '#!/bin/sh\nexit 99\n' > "$blocked/rclone"
           chmod +x "$blocked/rclone"
           PATH="$blocked:$PATH" python3 tests/motion_physical.py
+
+      - name: Synthetic Evidence physical acceptance
+        if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[evidence-acceptance]')) || (github.event_name == 'workflow_dispatch' && inputs.evidence_physical) }}
+        run: |
+          set -euo pipefail
+          blocked=$(mktemp -d)
+          printf '#!/bin/sh\nexit 99\n' > "$blocked/rclone"
+          chmod +x "$blocked/rclone"
+          PATH="$blocked:$PATH" python3 tests/evidence_physical.py

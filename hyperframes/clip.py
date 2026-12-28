@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent
 if not __package__:
     sys.path.insert(0, str(ROOT.parent))
 from hyperframes.motion import read_motion, load_layer, motion_composition, MAX_BYTES
+from hyperframes.evidence import read_evidence, prepare_evidence
 SIZES = {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}
 VERSION = "0.10.75"
 
@@ -88,6 +89,7 @@ def main():
                    help="Normalized source rectangle; start inclusive/end exclusive in frames")
     p.add_argument("--motion-manifest", type=Path, help="Validated data-only Nexus Motion recipe")
     p.add_argument("--motion-layer", type=Path, action="append", default=[], help="Extra approved layer in order")
+    p.add_argument("--evidence-manifest", type=Path, help="Validated archival Evidence recipe")
     a = p.parse_args()
     if not 1 <= a.frames <= a.fps*60:
         p.error("Only individual clips up to 60 seconds are supported")
@@ -98,6 +100,11 @@ def main():
     if a.source.stat().st_size > 80*1024*1024:
         p.error("Source exceeds 80 MiB")
     regions = [highlight(v, a.frames) for v in a.highlight]
+    evidence=None
+    if a.evidence_manifest is not None:
+        if regions or a.motion_manifest is not None or a.motion_layer or a.evidence_manifest.stat().st_size>64*1024:
+            p.error("Evidence is a separate bounded recipe")
+        evidence=read_evidence(json.loads(a.evidence_manifest.read_text(encoding="utf-8")),a.frames)
     motion = None
     if a.motion_manifest is not None:
         if regions or a.motion_manifest.stat().st_size>64*1024:
@@ -120,7 +127,9 @@ def main():
     env.update(HYPERFRAMES_NO_TELEMETRY="1", DO_NOT_TRACK="1")
     with tempfile.TemporaryDirectory(prefix=".nexus-hf-", dir=a.output.parent) as td:
         work = Path(td).resolve()
-        if motion is not None:
+        if evidence is not None:
+            (work/"index.html").write_text(prepare_evidence(a.source,work,width,height,a.frames,a.fps,evidence),encoding="utf-8")
+        elif motion is not None:
             for i,(path,layer) in enumerate(zip([a.source,*a.motion_layer],motion["layers"])):
                 image=load_layer(path,layer,i)
                 image.save(work/f"layer{i}.png",format="PNG",icc_profile=image.info.get("icc_profile"))
