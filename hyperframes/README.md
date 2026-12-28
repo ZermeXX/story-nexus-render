@@ -1,22 +1,38 @@
-# Nexus Montage · HyperFrames visual assets (opt-in)
+# Nexus Montage · HyperFrames 0.10.75
 
-A pre-render asset generator, not a replacement for the accepted FFmpeg narrative/ambient pipeline. HyperFrames 0.10.75 (Apache-2.0) and GSAP 3.15.0 (no-charge standard license) are pinned in the isolated npm lockfile. No paid API, no external media URL, no automatic publishing, no cloud credentials in this tool. The CLI requests telemetry opt-out and uses one worker, software browser capture and low-memory mode. Browser installation requires network access.
+[← Story Nexus Render](../README.md)
 
-## Install (renderer repository root)
+**Дополнительный CPU-этап подготовки визуальных сегментов** — разрешённые изображения, координатные выделения, точно заданное число кадров.
 
-Requires Node >=22.19, Python >=3.10, Pillow, FFmpeg/FFprobe, and browser dependencies supported by upstream.
+Не заменяет принятый повествовательный или атмосферный FFmpeg-пайплайн.
+
+## 1. Назначение и ограничения
+
+HyperFrames 0.10.75 (Apache-2.0) и GSAP 3.15.0 (бесплатная стандартная лицензия) закреплены в отдельном npm lockfile. Инструмент не использует платные API, внешние медиа-URL и облачные учётные данные, не публикует видео. CLI запрашивает отключение телеметрии, использует один рабочий процесс, программный захват кадров браузером и режим пониженного потребления памяти. Установка браузера требует доступа к сети.
+
+- Вход — только локальное однокадровое PNG/JPEG с подтверждёнными правами.
+- Исходник остаётся неизменным, изображение вписывается без искажения пропорций.
+- Допустимы золотые прямоугольные выделения по кадрам, без генеративной обработки, звука, подписей и смыслового изменения изображения.
+- Произвольный HTML и удалённые скрипты не принимаются.
+
+## 2. Установка
+
+Из корня репозитория раннера. Требуются Node ≥ 22.19, Python ≥ 3.10, Pillow, FFmpeg/FFprobe и поддерживаемые зависимости браузера.
 
 ```sh
 npm ci --prefix hyperframes
 HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 hyperframes/node_modules/.bin/hyperframes browser ensure
+```
+
+Целевая проверка при необходимости и разрешении:
+
+```sh
 python -m unittest discover -s tests -p test_hyperframes_clip.py -v
 ```
 
-## Generate an approved scene asset
+## 3. Подготовка визуального ресурса
 
-Use a rights-cleared raster source; only local single-frame PNG/JPEG is accepted. Input files remain unchanged. The composition fits the whole image without aspect-ratio distortion and adds timed gold rectangles, no generative modification, sound, captions or visual reinterpretation. No arbitrary HTML or remote scripts are accepted. Highlights use normalized image coordinates (not canvas coordinates) and exact frame intervals, start inclusive, end exclusive.
-
-Example only (60 frames = 2 seconds at 30 fps; rectangles are illustrative, not archival annotations):
+Пример: 60 кадров = 2 секунды при 30 FPS. Координаты приведены только для иллюстрации, не являются архивными аннотациями.
 
 ```sh
 python hyperframes/clip.py assets/approved_scan.jpg assets/scene_hf.mp4 \
@@ -25,27 +41,62 @@ python hyperframes/clip.py assets/approved_scan.jpg assets/scene_hf.mp4 \
   --highlight 0.55,0.30,0.20,0.30,30,55
 ```
 
-The duration must come from the already approved frame boundaries. Never round each text timestamp independently or modify master WAV/boundaries to fit a clip. Select the resulting MP4 as the visual source in Nexus Montage like any other accepted clip. In V8.1, use the existing source path field (`file_name`), `camera_policy: "native"`, `video_duration_mode: "native"` and `source_audio_enabled: false`. Keep approved narration, subtitles, transitions and branding in the existing pipeline. Do not double-apply overlays.
+Каждое выделение задаётся нормализованными координатами изображения (не холста) и точным интервалом кадров: начало включительно, конец исключительно.
 
-The CLI requires a new output filename and an existing directory. It rejects invalid regions, unsupported inputs, overwrite attempts or invalid output. It fully decodes the rendered video, verifies dimensions, H.264/yuv420p, exact frame count, FPS and duration, checks that no audio stream remains, prints SHA-256, then atomically makes the output available. A failed render does not publish a final asset.
+Длительность определяется утверждёнными кадровыми границами. Нельзя независимо округлять каждую текстовую отметку времени или подгонять мастер-WAV и границы под клип.
 
-## Acceptance boundary
+При ручном импорте результата как обычного MP4 в Nexus Montage V8.1 используйте `file_name`, `camera_policy: "native"`, `video_duration_mode: "native"` и `source_audio_enabled: false`. Сохраняйте принятую озвучку, субтитры, переходы и брендинг в штатном пайплайне. Не накладывайте оформление дважды.
 
-Local synthetic fixture on Linux CPU/software capture:
-- 720p / 30 FPS / 60 frames / 2.0 s: physical decoded MP4 PASS; selected frames checked for highlight order and removal.
-- UHD 3840x2160 / 30 FPS / 30 frames / 1.0 s: physical decoded MP4 PASS; SHA-256 recorded by the CLI.
-- Resolved FFmpeg 7.1.6 local mux issue: explicit output `-r <fps>` restores exact duration and FPS for both HyperFrames and ordinary silent MP4. Existing segment QC and frame limits are unchanged.
-- Physical integrated stage: 720p, 60 frames/2 s, and UHD, 30 frames/1 s, at 30 FPS; native FFmpeg segment QC PASS and UHD fully decoded. Remote cache disabled; no source manifest modified.
-- Unit tests cover rectangle bounds, timing and aspect fit.
+## 4. Встроенная интеграция Nexus Montage
 
-No full documentary, private asset, archive scan, or actual master WAV was processed; no real cloud upload. No automatic dispatch or production renderer replacement. A separate real-scene acceptance is required before using this for a production film. Clip duration is capped at 60 s, individual render timeout is 600 s. A 4K long scene or full movie has not been benchmarked on the user's machine; failure leaves the existing renderer available. Use only approved assets with documented rights.
-
-## Montage manifest bridge (main)
-
-Opt-in only: preserve the existing approved raster asset name and scene duration, and add the following scene metadata (example only):
+Включается только явно. Имя утверждённого растрового ресурса и длительность сцены сохраняются. Пример дополнительных полей сцены:
 
 ```json
-"hyperframes": {"version":"0.10.75","frames":60,"highlights":[[0.15,0.20,0.30,0.25,5,28]]}
+{
+  "hyperframes": {
+    "version": "0.10.75",
+    "frames": 60,
+    "highlights": [[0.15, 0.20, 0.30, 0.25, 5, 28]]
+  }
+}
 ```
 
-The existing main `render_scenes.yml` installs pinned dependencies only when a non-preflight render contains opt-in scenes. Preflight validates the recipe and source scope without generating a clip. `assemble_scenes.py` creates uniquely named, validated MP4s inside the scoped assets directory, replacing only in-memory visual references and selecting native silent source policy. No mutation of source manifest, audio or boundary fields. Other scenes use the existing path. The older pinned preflight-only candidate does not implement this contract. Use the main workflow explicitly; do not bypass isolation or any authorization gate. Local rendering requires the separate install above. No real private cloud run has been performed.
+- Основной [render_scenes.yml](../.github/workflows/render_scenes.yml) устанавливает закреплённые зависимости только при рендере с явно включёнными сценами.
+- Предварительная проверка валидирует рецепт и область источника, не генерируя клип.
+- [assemble_scenes.py](../assemble_scenes.py) создаёт уникальные проверенные MP4 внутри изолированного каталога ресурсов и меняет только визуальные ссылки в памяти, включая немой нативный режим.
+- Другие сцены идут по штатному пути. Исходный манифест, звуковые поля и границы не изменяются.
+- Старый закреплённый вариант только для предварительной проверки не реализует данный контракт; используйте актуальный основной процесс без обхода разрешений и изоляции.
+
+## 5. Контроль качества
+
+CLI требует новое имя файла и существующий каталог. Ошибочные области, неподдерживаемые входы, перезапись и невалидные выходы отклоняются.
+
+Перед атомарным сохранением проводится:
+
+- Полное декодирование видеосегмента.
+- Проверка разрешения, H.264/yuv420p, числа кадров, FPS и длительности.
+- Проверка отсутствия аудиопотока и расчёт SHA-256.
+
+При отказе готовый ресурс не сохраняется, основной FFmpeg-путь остаётся доступен.
+
+## 6. Результаты приёмки
+
+| Проверка на CPU | Подтверждённый результат |
+| :--- | :--- |
+| 720p · 30 FPS | 60 кадров / 2 с; декодирование и проверка порядка выделений пройдены. |
+| UHD 3840×2160 · 30 FPS | 30 кадров / 1 с; декодирование и SHA-256. |
+| Передача в нативный FFmpeg | 720p и UHD — контроль сегментов пройден, UHD полностью декодирован. |
+| Совместимость FFmpeg 7.1.6 | Исправлена явным выходным `-r <fps>`; точные длительность и FPS для HyperFrames и обычного немого MP4. |
+| Смешанный синтетический монтаж | 90 кадров / 3 с, A/V 0 мс; полный декод. |
+| Модульные проверки | Границы прямоугольников, интервалы и пропорции изображения. |
+
+Удалённый кэш при физической проверке отключён, исходный манифест не изменён. Действующие пороги QC и кадровые ограничения не ослаблены.
+
+[Регрессия раннера](https://github.com/ZermeXX/story-nexus-render/actions/runs/52172975148) · [Общий CI](https://github.com/ZermeXX/story-nexus-render/actions/runs/52172975087) · [Акт интеграционной приёмки](https://github.com/ZermeXX/story-nexus-studio/blob/main/docs/hyperframes-0.10.75-acceptance.md)
+
+> [!IMPORTANT]
+> Длительность одного клипа ограничена 60 секундами, таймаут рендера — 600 секунд. Длинная UHD-сцена и полный фильм на компьютере пользователя не тестировались. Реальные архивные сканы, приватные исходники, мастер-WAV и облачная выгрузка в данной приёмке не использовались. Перед производством фильма требуется отдельная приёмка реальной сцены.
+
+---
+
+**FREE ONLY · CPU · HCQS-1.0 · main** — без изменения утверждённого звука, таймингов, исходников и без автоматической публикации.

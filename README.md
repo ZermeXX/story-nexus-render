@@ -1,162 +1,136 @@
 <div align="center">
 
-# AETHERFLOW RENDER
-### V8.1 · Cloud Rendering Engine
-**Stable Rendering Contract · AetherCombine V9.0 Ecosystem**
+# Story Nexus Render
 
-**Облачный FFmpeg-раннер: собирает 4K-мастера и многочасовые ambience-лупы по манифесту из AetherCombine Studio**
+**Исполняемый CPU-движок видеопроизводства Story Nexus Studio**
 
-[![Version](https://img.shields.io/badge/Renderer-V8.1-F59E0B?style=for-the-badge)](#)
-[![Regression](https://github.com/ZermeXX/aetherflow-render/actions/workflows/renderer-regression.yml/badge.svg)](https://github.com/ZermeXX/aetherflow-render/actions/workflows/renderer-regression.yml)
-[![CI](https://github.com/ZermeXX/aetherflow-render/actions/workflows/ci.yml/badge.svg)](https://github.com/ZermeXX/aetherflow-render/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](#)
-[![FFmpeg](https://img.shields.io/badge/FFmpeg-xfade%20·%20loudnorm-007808?logo=ffmpeg&logoColor=white)](#)
-[![rclone](https://img.shields.io/badge/rclone-Google%20Drive-3F79AD)](#)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](#)
-[![Baseline](https://img.shields.io/badge/Baseline-V8.1-D4A64E)](https://github.com/ZermeXX/aetherflow-render/tree/baseline/v8.1)
+Документальный монтаж · Мастера 4K · Многочасовые атмосферные видео · Shorts
 
-[**🎛️ Пульт управления (Studio)**](https://github.com/ZermeXX/aethercombine-studio) · [**🌐 Live Studio**](https://zermexx.github.io/aethercombine-studio/)
+**Контракт V8.1** · **HyperFrames 0.10.75** · **FREE ONLY**
+
+[Студия управления](https://github.com/ZermeXX/story-nexus-studio) · [Открыть студию](https://zermexx.github.io/story-nexus-studio/) · [Настройка хранилищ](docs/cloud-output.md) · [HyperFrames](hyperframes/README.md)
 
 </div>
 
 ---
 
-## Статус движка
+## Назначение
 
-| Контур | Состояние на 27 ноября 2026 |
-|---|---|
-| Renderer | V8.1 — стабильный производственный контракт |
-| Studio | V9.0 foundation, развитие независимо от раннера |
-| Renderer regression | [Run #4 — PASS](https://github.com/ZermeXX/aetherflow-render/actions/runs/46045656633) |
-| General CI | [Run #63 — PASS](https://github.com/ZermeXX/aetherflow-render/actions/runs/46045656561) |
-| Production reference | [Run #41](https://github.com/ZermeXX/aetherflow-render/actions/runs/46027702158) — HISTOVIVA EP02 |
+Story Nexus Render — исполнительная часть единой студии видеопроизводства. Интерфейс Story Nexus Studio формирует JSON-манифест, а раннер GitHub Actions обрабатывает исходники, создает видеосегменты, сводит звук, проверяет результат и передаёт файлы в авторизованное хранилище.
 
-> [!IMPORTANT]
-> V9.0 относится к развитию Studio. Этот репозиторий сохраняет контракт V8.1; новые интерфейсы и IndexedDB не требуют изменения FFmpeg-движка. CI не заменяет полноценную производственную и режиссёрскую приёмку.
+Рендер выполняется на CPU средствами Python и FFmpeg. Не требуется платный API или графический ускоритель. Облачные операции допустимы только в пределах подтверждённых бесплатных квот; публикация видео не выполняется автоматически.
+
+## Возможности
+
+| Направление | Реализация |
+| :--- | :--- |
+| 🎬 **Повествовательный монтаж** | Многосценовый монтаж, дикторская дорожка, субтитры SRT, переходы, графика и контроль кадров. |
+| 🌙 **Атмосферные видео** | Бесшовные циклы, акты, асимметричные врезки, плавные стыки и многочасовые мастера 4K. |
+| 🎚️ **Звуковой микшер** | Диктор, оригинальная звуковая дорожка, эмбиент, адаптивное усиление и приглушение фона. |
+| 🎞️ **Предварительный рендер** | Отдельный режим 720p для технической и режиссёрской проверки перед мастер-файлом. |
+| 🖼️ **HyperFrames** | Дополнительная подготовка немых видеосегментов из разрешённых локальных PNG/JPEG без изменения длительности сцены. |
+| 📱 **Shorts** | Вертикальные тизеры 1080×1920 с заголовками и панорамированием. |
+| 🔍 **Контроль качества** | FFprobe, число кадров, синхронизация, LUFS, True Peak, диагностика сцен и отчёты JSON. |
+| ☁️ **Облачное хранилище** | Исходники Google Drive; результат в Drive или явно выбранном поддерживаемом хранилище через rclone. |
+
+## Архитектура
+
+```mermaid
+flowchart TD
+    S["Story Nexus Studio"] --> M["JSON-манифест"]
+    M --> P["Проверка манифеста и исходников"]
+    D[("Google Drive · исходники")] --> P
+    P --> N["Монтаж · assemble_scenes.py"]
+    P --> L["Циклы · build_timeline.py"]
+    N --> H["HyperFrames · при включении"]
+    N --> F["FFmpeg · видео и звук"]
+    H --> F
+    L --> F
+    F --> Q["FFprobe · контроль качества"]
+    Q --> R["Мастер, субтитры и отчёт"]
+    R --> O[("Авторизованное хранилище")]
+```
+
+| Репозиторий | Ответственность |
+| :--- | :--- |
+| [story-nexus-studio](https://github.com/ZermeXX/story-nexus-studio) | Редакторы, проектные данные, манифест, запуск и наблюдение за заданиями. |
+| **story-nexus-render** | Исполняемый рендер, проверка входных данных, обработка медиа, контроль качества и выгрузка. |
+
+Изменения исполняемого пайплайна вносятся в репозиторий раннера. Python-зеркала в студии не заменяют его.
 
 ---
 
-## V8.1 · Narrative Rendering Engine
+## Производственный контракт V8.1
 
-| Подсистема | Реализация |
-|---|---|
-| **Strict Manifest** | JSON Schema V8.0 / V8.1, проверка структуры и таймингов |
-| **Asset Preflight** | Поиск исходников на Drive, проверка потоков, дубликатов и эмблемы |
-| **Hybrid Sync** | Анализ декодированной речи, округление до кадров, ограниченное удержание последнего кадра |
-| **Native Camera** | Сохранение движения исходного MP4; cinematic zoom/pan для изображений или по выбору |
-| **Audio Mixer** | Исходное окружение, диктор, эмбиент, адаптивное усиление и sidechain ducking |
-| **Broadcast Graphics** | Lower Third, постоянный Brand Identity, Subscribe & Bell и синхронные SFX |
-| **Segment Cache** | Хэш содержимого исходников и настроек, проверка потоков и длительности |
-| **Frame Lock** | Контроль числа кадров, аудиосэмплов и финальной разницы A/V |
-| **Enhanced QC** | Измеренные LUFS/True Peak/LRA, диагностика каждой сцены и CTA |
+| Подсистема | Назначение |
+| :--- | :--- |
+| Строгий манифест | Схемы V8.0/V8.1, контроль структуры и таймингов. |
+| Предварительная проверка | Поиск файлов, анализ потоков, проверка дубликатов и эмблемы. |
+| Гибридная синхронизация | Анализ речи, округление до кадров, ограниченное удержание последнего кадра. |
+| Камера | Сохранение движения MP4; панорамирование и масштабирование изображений. |
+| Графика | Документальные плашки, постоянный брендинг, призывы к действию и звуковые эффекты. |
+| Кэш сегментов | Хэш исходника и настроек, проверка длительности и кодека через FFprobe. |
+| Фиксация кадров | Контроль числа кадров, аудиосэмплов и итогового расхождения A/V. |
+| Отчёт качества | Измеренная громкость, True Peak, LRA и диагностика сцен. |
 
-### Режимы запуска render_scenes.yml
+Целевой уровень повествовательного монтажа: **−14 LUFS / −1.5 dBTP / LRA 11**. Переходы fade/dip/cut не перекрывают дикторские дорожки; полноценное перекрёстное растворение сцен не заявлено. Удержание кадра не является интерполяцией.
+
+[Схема V8.0](schemas/histoviva-manifest-v8.schema.json) · [Схема V8.1](schemas/histoviva-manifest-v81.schema.json) · [Пресеты](presets/) · [Регрессия V8.1](tests/test_renderer_v81.py)
+
+### Режимы повествовательного рендера
 
 | Режим | Назначение |
-|---|---|
-| preflight_only | Проверка манифеста и исходников без финального рендера |
-| render_mode: preview | Прямой полный Preview 720p, ultrafast, CRF 24 |
-| render_mode: master | Мастер по export_settings и контрольное превью |
+| :--- | :--- |
+| `preflight_only` | Проверка манифеста и исходников без финального рендера. |
+| `render_mode: preview` | Полный предварительный рендер 720p, ultrafast, CRF 24. |
+| `render_mode: master` | Мастер по `export_settings` и контрольное превью. |
 
-В Actions выберите Run workflow, укажите manifest_gdrive_file или manifest_payload и нужный режим. Preview сохраняется отдельно от Master.
+В [render_scenes.yml](.github/workflows/render_scenes.yml) передаются `manifest_payload` или `manifest_gdrive_file`. Предварительный результат сохраняется отдельно от мастера. Запуск мастер-рендера — только после проверки предварительного результата и разрешения.
 
-```mermaid
-flowchart LR
- A[Manifest] --> B[Schema and Assets]
- B --> C[Frame and Voice Timing]
- C --> D[Cached Segments]
- D --> E[Concat and Loudnorm]
- E --> F[Final QC]
- F --> G[Google Drive]
- F --> H[QC Artifact]
-```
+## HyperFrames 0.10.75
 
-### Контракт и регрессия
+Дополнительный этап для Nexus Montage, включаемый явно в отдельных сценах. Основной путь FFmpeg остаётся стандартным.
 
-- [JSON Schema V8.0](schemas/histoviva-manifest-v8.schema.json)
-- [JSON Schema V8.1](schemas/histoviva-manifest-v81.schema.json)
-- [Редакционные пресеты](presets/)
-- [Renderer V8.1 regression](tests/test_renderer_v81.py)
-- [Regression workflow](.github/workflows/renderer-regression.yml)
+- Только разрешённые локальные PNG/JPEG и координатные выделения.
+- Фиксированный FPS, точное число кадров, исходный формат пропорций.
+- Немой H.264/yuv420p, полный декод и SHA-256.
+- Существующие длительности, мастер-WAV, субтитры и границы сцен не изменяются.
+- Зависимости устанавливаются отдельно лишь для выбранных сцен при реальном рендере; предварительная проверка не генерирует клип.
 
-Для повествовательного монтажа целевой loudnorm: −14 LUFS, −1.5 dBTP, LRA 11. Переходы fade/dip/cut не перекрывают дикторские дорожки; true cross-dissolve между сценами не заявлен. Hybrid Hold не является интерполяцией кадров.
-
-### HISTOVIVA EP02 · контрольный Master / Run #41
-
-| Сцены | Разрешение | Кадры | A/V delta | LUFS | True Peak |
-|---:|---:|---:|---:|---:|---:|
-| 34 | 3840×2160 | 7308/7308 | 0 ms | −14.15 | −1.41 dBTP |
-
-Исторический эталон: 304.500 с, 24 FPS, Director Acceptance PASS по отчёту проекта. True Peak на 0.09 dB выше целевого −1.5 dBTP. Производственные файлы впоследствии удалены владельцем; повторная проверка медиаданных не выполнялась.
+[Подробная инструкция и контракт интеграции](hyperframes/README.md)
 
 ---
 
-## 🔥 Что это
+## Приёмка и статус
 
-Этот репозиторий — **исполняемая часть** продакшн-пайплайна. Браузерная студия собирает JSON-манифест, отправляет его через `workflow_dispatch` — и всё тяжёлое происходит здесь, на раннере GitHub Actions:
+По состоянию на 28 декабря 2026 года проверена ревизия [`4a6d3cc`](https://github.com/ZermeXX/story-nexus-render/commit/4a6d3cc23ff95d23b209a9e49439b765d334ff8d).
 
-- 🌙 **Многочасовой луп** — 3–10 часов 4K из коротких исходников: бесшовные петли, кроссфейды актов, асимметричные врезки, loudnorm, главы.
-- 🏛️ **Повествовательный монтаж** — N сцен с дикторской озвучкой, анимированными lower-thirds, мультиязычными SRT и Auto-QC.
-- 📱 **Shorts-фабрика** — вертикальные 9:16 тизеры с хук-титрами по таймкодам врезок.
-- 📦 **Метаданные релиза** — `RELEASE_CARD.md`, `output_chapters.txt`, `qc_report.json`.
+| Проверка | Результат | Доказательства |
+| :--- | :--- | :--- |
+| Регрессия раннера V8.1 | Пройдена | [Запуск №52172975148](https://github.com/ZermeXX/story-nexus-render/actions/runs/52172975148) |
+| Общий CI | Пройден | [Запуск №52172975087](https://github.com/ZermeXX/story-nexus-render/actions/runs/52172975087) |
+| HyperFrames CPU, 720p | 60 кадров / 2 с / 30 FPS | [Акт приёмки](https://github.com/ZermeXX/story-nexus-studio/blob/main/docs/hyperframes-0.10.75-acceptance.md) |
+| HyperFrames CPU, UHD | 30 кадров / 1 с / 30 FPS; полный декод | [Акт приёмки](https://github.com/ZermeXX/story-nexus-studio/blob/main/docs/hyperframes-0.10.75-acceptance.md) |
+| Смешанный синтетический монтаж | 90 кадров / 3 с, A/V 0 мс; полный декод | [Акт приёмки](https://github.com/ZermeXX/story-nexus-studio/blob/main/docs/hyperframes-0.10.75-acceptance.md) |
+| Blomp S3 | Исторический физический тест выгрузки и загрузки MP4, SHA-256 совпал | [Запуск №47701100660](https://github.com/ZermeXX/story-nexus-render/actions/runs/47701100660) |
 
-> Для облачного рендера не требуется скачивать многогигабайтный мастер: исходники и результаты живут на Google Drive, рендер — в облаке.
+> [!IMPORTANT]
+> Интеграция HyperFrames принята в проверенном локальном и синтетическом объёме. Реальный фильм с этой интеграцией, архивные исходники, мастер-WAV и полный облачный производственный рендер не проверялись при этой приёмке. Результаты относятся к указанным ревизиям, а не к последующим изменениям документации.
 
----
+<details>
+<summary>Исторический контрольный мастер №41</summary>
 
-## 🏗️ Архитектура
+34 сцены · UHD 3840×2160 · 24 FPS · 7308/7308 кадров · 304.500 с · A/V 0 мс · −14.15 LUFS · −1.41 dBTP.
 
-```mermaid
-flowchart LR
-    S["🎛️ AetherCombine Studio<br/>(браузер)"] -->|"workflow_dispatch<br/>manifest JSON / Base64"| W{{"GitHub Actions"}}
-    W --> L["render_loop.yml<br/>build_timeline.py"]
-    W --> N["render_scenes.yml<br/>assemble_scenes.py"]
-    D[("☁️ Google Drive")] -->|rclone copy| L
-    D -->|rclone copy| N
-    L --> Q["Auto-QC<br/>ffprobe + ebur128"]
-    N --> Q
-    Q --> A["📦 Мастер · Shorts · SRT<br/>Chapters · RELEASE_CARD"]
-    A -->|"rclone copy / rcat"| D
-    Q -->|Bot API| T["📱 Telegram"]
-```
+Режиссёрская приёмка пройдена согласно историческому отчёту проекта; True Peak превышает целевой −1.5 dBTP на 0.09 дБ. Производственные файлы впоследствии удалены владельцем; повторная проверка медиаданных не выполнялась.
 
----
+[Исторический запуск](https://github.com/ZermeXX/story-nexus-render/actions/runs/46027702158)
 
-## 📂 Файлы
+</details>
 
-| Файл | Назначение |
-|---|---|
-| **`build_timeline.py`** | Основной движок лупа: loop-baker, мосты актов, врезки `inserts[]`, главы, Auto-QC, stream-upload |
-| **`assemble_scenes.py`** | Повествовательный монтаж: N сцен, Hybrid Sync, адаптивный микшер, CTA, `actual_timings.json` |
-| **`lower_third_overlay.py`** | Анимированные документальные плашки (Pillow → PNG-секвенция → `overlay`) |
-| **`shorts_factory.py`** | Вертикальные Shorts 1080×1920 с панорамой, хуками и loudnorm |
-| **`assemble_pipeline.py`** | Однопроходный вариант лупа (piece-модель + 2 с чёрного в финале), без врезок |
-| **`tests/`** | Регрессия тайм-математики + дымовой прогон реальных FFmpeg-графов |
+## Циклы и многочасовые мастера
 
-### Workflows
-
-| Workflow | Триггер | Что делает |
-|---|---|---|
-| `render_loop.yml` | `workflow_dispatch` | Preflight → луп → Shorts → метаданные → Drive → Telegram |
-| `render_scenes.yml` | `workflow_dispatch` | Schema/Preflight → Preview или Master → QC → Drive |
-| `renderer-regression.yml` | push / PR в `main`, вручную | Python compile + отдельная регрессия V8.1 с FFmpeg и Pillow |
-| `ci.yml` | push / PR | `compileall` + YAML-lint + unit-тесты + FFmpeg-графы на `testsrc` |
-| `ai-fix.yml` | вручную | Gemini-агент читает `tasks/*.md`, правит код, открывает PR |
-
----
-
-## 🧮 Математика лупа (почему это не «просто concat»)
-
-**1. Loop-baker.** Короткий исходник `S` секунд превращается в бесшовную петлю длины `S − D`, где `D` — шов:
-
-```
-xfade(src, src, offset = S − D, duration = D)  →  trim[D : S]
-acrossfade(head, tail, d = D)                  →  atrim[D : S]
-```
-
-Конец петли совпадает с её началом — дальше `-stream_loop` без единого видимого шва.
-
-**2. Мосты актов.** Тело акта отдаёт по `C` секунд на вход и выход, стык собирается отдельным `xfade duration=C offset=0` — ровно `C`, не `1.5C`.
+Короткий исходник длиной S обрабатывается перекрёстным переходом длительностью D, образуя петлю длиной S − D. Мосты актов рассчитываются отдельно, без двойного учёта длительности.
 
 | Акт | `slot_duration_sec` | Тело | Мост → |
 |---:|---:|---:|---:|
@@ -171,36 +145,26 @@ acrossfade(head, tail, d = D)                  →  atrim[D : S]
 **Итог: 10350 + 450 = 10800 с = `3:00:00`.** Главы встают на `00:00 · 00:30 · 01:00 · 01:40 · 02:00 · 02:40`.
 Все куски кодируются с идентичными параметрами (`-video_track_timescale 24000`, `yuv420p`, единый fps) → финальная склейка идёт через `concat -c copy`, без перекодирования.
 
+Для атмосферного маршрута цель по умолчанию — −16 LUFS / −3 dBTP / LRA 11. При дефиците диска предусмотрена потоковая выгрузка; некоторые облачные провайдеры могут требовать буферизацию. Оценка веса и доступного места не гарантирует успешный рендер.
+
 <details>
-<summary><b>🔊 Звук и диск</b></summary>
-
-- **Loudnorm:** измерительный проход (`print_format=json`) → второй проход с `measured_*` и `linear=true`. Цель по умолчанию `-16 LUFS / -3 dBTP / LRA 11` для ambience, `-14 / -1.5` для документального.
-- **Disk-guard:** локальный режим требует ≈ 2× вес мастера (промежуточный + финальный файл). Если прогноз не влезает — включается `--stream`: финал мультиплексируется в `pipe:1` → `rclone rcat`, и весь файл никогда не лежит на диске раннера.
-- **Оценка веса** учитывает тип контента: статичный ambience ≈ 3 Мбит/с, динамичное видео ≈ 18 Мбит/с.
-
-</details>
-
----
-
-## 📥 Манифест
-
-Минимальный пример для лупа:
+<summary>Пример манифеста цикла</summary>
 
 ```json
 {
-  "project_name": "Histoviva Ambient 4K",
+  "project_name": "Атмосферное видео 4K",
   "content_profile": "ambience",
   "export_settings": {
     "video_codec": "libx264", "preset": "veryfast", "crf": 20,
     "width": 3840, "height": 2160, "fps": 24, "audio_bitrate": "320k",
     "output_filename": "AMBIENT_4K.mp4"
   },
-  "cloud_export": { "target_folder_id": "1A2b3C..." },
+  "cloud_export": { "target_folder_id": "FOLDER_ID" },
   "timeline_slots": [
     {
       "slot_id": "SLOT_01",
       "slot_duration_sec": 1800,
-      "title_en": "Act I: The Frozen Perimeter",
+      "title_en": "Act I",
       "base_content": { "file_name": "blizzard_loop.mp4", "loop_crossfade_sec": 1.0 },
       "slot_transition_out": { "type": "crossfade", "duration_sec": 90 },
       "inserts": [
@@ -218,135 +182,97 @@ acrossfade(head, tail, d = D)                  →  atrim[D : S]
 }
 ```
 
-> ⚠️ Каноническое поле длительности — **`slot_duration_sec`**. Пустой `file_name` блокирует запуск на preflight: граф никогда не получает `-i ""`.
+Каноническое поле длительности — `slot_duration_sec`. Пустой `file_name` блокируется предварительной проверкой.
 
----
+</details>
 
-## 📤 Артефакты
+## Файлы и результаты
 
-| Файл | Содержание |
-|---|---|
-| `FINAL_*.mp4` | 4K-мастер (`-movflags +faststart` либо fMP4 при stream-режиме) |
-| `*_chapters.txt` | Английские главы YouTube по реальным стартам актов |
-| `RELEASE_CARD.md` | Заголовок, описание, таймкоды, теги, спеки |
-| `qc_report.json` | Длительность, LUFS, кодеки, разрешение, режим выгрузки |
-| `shorts_out/*.mp4` | Вертикальные тизеры 1080×1920 |
-| `output/*.srt` · `output_chapters.txt` | Субтитры и главы повествовательного монтажа |
-| `*_720p_preview.mp4` | Лёгкая копия для быстрой проверки |
+| Файл | Назначение |
+| :--- | :--- |
+| [assemble_scenes.py](assemble_scenes.py) | Повествовательный монтаж, синхронизация, звук, графика, QC. |
+| [build_timeline.py](build_timeline.py) | Циклы, мосты актов, врезки, главы и потоковая выгрузка. |
+| [assemble_pipeline.py](assemble_pipeline.py) | Однопроходная сборка цикла без врезок. |
+| [lower_third_overlay.py](lower_third_overlay.py) | Анимированные плашки. |
+| [shorts_factory.py](shorts_factory.py) | Вертикальные тизеры. |
+| [hyperframes_stage.py](hyperframes_stage.py) | Интеграция HyperFrames в сценовый пайплайн. |
+| [cloud_output.py](cloud_output.py) | Маршрутизация и проверка облачного результата. |
 
-**Narrative Auto-QC V8.1** проверяет наличие потоков, точное число кадров и A/V delta в пределах одного кадра. Финальная громкость измеряется через loudnorm; правила ambience-пайплайна отличаются.
+| Артефакт | Содержание |
+| :--- | :--- |
+| `FINAL_*.mp4` | Мастер-файл; формат зависит от режима выгрузки. |
+| `*_720p_preview.mp4` | Контрольное превью. |
+| `qc_report.json` | Длительность, кодеки, кадры, громкость и другие показатели QC. |
+| `actual_timings.json` | Фактические тайминги повествовательного монтажа. |
+| `*.srt`, `*_chapters.txt` | Субтитры и главы. |
+| `RELEASE_CARD.md` | Метаданные выпуска. |
+| `shorts_out/*.mp4` | Вертикальные тизеры. |
 
----
+Набор артефактов зависит от маршрута. Автоматический контроль V8.1 проверяет потоки, точное число кадров и расхождение A/V в пределах одного кадра; он не заменяет просмотр и прослушивание.
 
-## 🔐 Secrets
+## Локальная работа и автоматизация
 
-Repository → **Settings → Secrets and variables → Actions**
-
-```
-RCLONE_CONFIG            # rclone.conf целиком (или RCLONE_CONFIG_BASE64)
-GDRIVE_CLIENT_ID         # опционально: свой OAuth-клиент
-GDRIVE_CLIENT_SECRET
-GDRIVE_FOLDER_ID         # целевая папка по умолчанию
-TELEGRAM_BOT_TOKEN       # опционально
-TELEGRAM_CHAT_ID
-GEMINI_API_KEY           # только для ai-fix.yml
-```
-
-- Приватный ключ Service Account должен храниться в защищённой конфигурации раннера, а не в браузере, манифесте или Git.
-- Манифест из студии очищается от `bot_token`, `pat`, `access_token`, `private_key`, … перед записью на диск.
-- Логи и уведомления маскируют токены, `Authorization`-заголовки и signed-URL.
-
----
-
-## 🚀 Локальный запуск
+Для базовой проверки и рендера нужны Python, FFmpeg/FFprobe, Pillow, шрифты и зависимости выбранного маршрута. Для облачного — rclone и настроенный доступ. HyperFrames имеет дополнительные требования к Node и браузеру.
 
 ```bash
-# зависимости
-sudo apt-get install -y ffmpeg python3 python3-pil fonts-dejavu-core
-curl https://rclone.org/install.sh | sudo bash
+git clone --branch main https://github.com/ZermeXX/story-nexus-render.git
+cd story-nexus-render
+```
 
-# исходники кладём рядом
-mkdir -p input_clips assets
-export GDRIVE_FOLDER_ID=1A2b3C...
+Команды при наличии подготовленного манифеста, зависимостей и исходников:
 
-# луп
-python3 build_timeline.py                    # читает manifest.json
-
-# повествовательный монтаж
+```bash
+python3 assemble_scenes.py manifest.json --assets-dir assets --preflight
 python3 assemble_scenes.py manifest.json --assets-dir assets
-
-# однопроходный луп + потоковая выгрузка
-python3 assemble_pipeline.py manifest.json --preflight
-python3 assemble_pipeline.py manifest.json --stream
+python3 build_timeline.py
 ```
 
----
-
-## ✅ Тесты
+Команды для разрешённых технических проверок:
 
 ```bash
-python -m compileall -q .
-python -m unittest discover -s tests -p "test_*.py" -v
+python3 -m compileall -q .
+python3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-| Тест | Что охраняет |
-|---|---|
-| `test_renderer_v81.py` | Контракт V8.1, синхронизация, графика, аудио и QC |
-| `test_time_math.py` | `slot_duration_sec` не подменяется дефолтом · сумма тел и мостов = 10800 · главы на стыках актов · чётность crop · окно End Screen · отсутствие `half_cf` в мостах · санитайз секретов в workflow |
-| `test_ffmpeg_graphs.py` | Реальный прогон `xfade`-бейка, моста актов и `concat -c copy` на `testsrc` 320×180 · `acrossfade` всегда с двумя входами · измерительный проход loudnorm |
+| Процесс GitHub Actions | Назначение |
+| :--- | :--- |
+| [render_scenes.yml](.github/workflows/render_scenes.yml) | Ручной запуск проверки, превью или мастера. |
+| [render_loop.yml](.github/workflows/render_loop.yml) | Ручной запуск цикла и метаданных. |
+| [renderer-regression.yml](.github/workflows/renderer-regression.yml) | Регрессия V8.1. |
+| [ci.yml](.github/workflows/ci.yml) | Синтаксис Python, YAML, тесты и реальные FFmpeg-графы. |
+| [cloud_check.yml](.github/workflows/cloud_check.yml) | Проверка подключения и доступного места. |
+| [blomp_video_smoke.yml](.github/workflows/blomp_video_smoke.yml) | Целевая проверка MP4 для Blomp. |
 
-CI проверяет графы и тайм-математику; отдельный workflow проверяет V8.1. Ветка baseline/v8.1 фиксирует исходный эталон, но сама по себе не обеспечивает branch protection. Полный повторный 4K-рендер не является частью каждого CI.
+Старый автоматический процесс `ai-fix.yml` не используется в режиме разработки только в main и без платных API.
 
----
+## Хранилища и безопасность
 
-## 🧭 Практики раннера
+Google Drive остаётся источником медиа. По умолчанию результат направляется туда же. Поддерживаемые альтернативы для результата: MEGA, Koofr, Blomp и WebDAV; наличие бесплатной квоты и авторизованного доступа необходимо проверить отдельно. DeepCloud — ручной маршрут.
 
-- **Preflight-first.** Запуск не начинается, пока не проверены имена и наличие файлов на Drive; затем `ffprobe` по локальным исходникам.
-- **Кэш с валидацией.** Готовые куски переиспользуются только если `ffprobe` подтвердил длительность и кодек — битый кэш не уходит в concat.
-- **Идемпотентность.** Повторный запуск того же манифеста не ломает результат: артефакты перезаписываются, промежуточные файлы удаляются.
-- **Экономия диска.** Освобождение `/usr/share/dotnet`, `android`, `ghc` перед стартом; удаление кусков сразу после склейки.
-- **Наблюдаемость.** Пошаговый прогресс читается студией каждые 5 с; артефакты QC сохраняются в Actions даже при падении.
+Храните секреты в GitHub Actions, не в манифестах или Git:
 
----
+- `RCLONE_CONFIG` — рабочая конфигурация rclone (в том числе base64).
+- `GDRIVE_SERVICE_ACCOUNT_JSON` или параметры Google OAuth — в зависимости от маршрута.
+- `GDRIVE_FOLDER_ID` — целевая папка, если требуется.
+- `BLOMP_RCLONE_CONFIG` — изолированное подключение Blomp без замены Drive.
+- `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` — необязательные уведомления.
 
-## Совместимость и развитие
+[Полная инструкция по облачной выгрузке](docs/cloud-output.md)
 
-| Направление | Политика |
-|---|---|
-| V8.0 / V8.1 manifests | Сохранять действующие контракты |
-| V9.0 Studio | Независимая эволюция UI, project storage и workspace profiles |
-| HISTOVIVA | Narrative pipeline · 4K24 |
-| The Whisker Trio | Ambient loop pipeline · 4K24 |
-| Regression protection | Не менять форматы, тайминг или QC без целевых тестов |
+## Правила эксплуатации
 
-При изменении манифеста необходимо согласованно проверить обе стороны контракта. Изменения Studio в Draft PR #3 не означают выпуск новой версии Renderer.
+- Рабочая ветка — `main`. Сохранить совместимость V8.0/V8.1, не изменять принятые тайминги и пороги QC без отдельного согласования.
+- FREE ONLY, CPU, HCQS-1.0; проверять квоты и не запускать дорогостоящие повторные проверки.
+- Не менять утверждённый мастер-WAV, границы сцен и производственные исходники.
+- Проверять происхождение и права на ресурсы; не генерировать и не копировать чужие фильмы.
+- Не публиковать материалы автоматически.
 
----
-
-## 🔗 Связанные репозитории
-
-| Репозиторий | Роль |
-|---|---|
-| [`aethercombine-studio`](https://github.com/ZermeXX/aethercombine-studio) | UI, манифест, деплой на GitHub Pages |
-| **`aetherflow-render`** *(этот)* | Исполняемый FFmpeg-раннер |
-
-Правки пайплайна вносятся **только здесь** — копии Python-файлов в студии являются зеркалом и раннером не исполняются.
+В исходниках встречается обозначение `SPDX-License-Identifier: Apache-2.0`; отдельный корневой файл лицензии отсутствует.
 
 ---
-
-## 📄 Лицензия
-
-**Apache 2.0** — см. заголовки `SPDX-License-Identifier` в исходниках.
 
 <div align="center">
 
-**Сделано для [@Histoviva](https://youtube.com/@Histoviva)**
-
-*Cloud 4K Production Pipeline · FFmpeg + rclone + GitHub Actions*
+**Story Nexus Render** · Точность кадров, надёжность рендера и контроль качества
 
 </div>
-
-
-## HyperFrames: optional visual-asset stage
-
-See [the CPU-only HyperFrames adapter](hyperframes/README.md). Local asset rendering and synthetic native FFmpeg scene handoff passed; real production acceptance remains required. The existing narrative and ambient pipelines remain unchanged.
