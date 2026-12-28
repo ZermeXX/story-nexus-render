@@ -8,11 +8,15 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
 from fractions import Fraction
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
+if not __package__:
+    sys.path.insert(0, str(ROOT.parent))
+from hyperframes.motion import read_motion, load_layer, motion_composition, MAX_BYTES
 SIZES = {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}
 VERSION = "0.10.75"
 
@@ -82,6 +86,8 @@ def main():
     p.add_argument("--resolution", choices=SIZES, default="4k")
     p.add_argument("--highlight", action="append", default=[], metavar="X,Y,W,H,START,END",
                    help="Normalized source rectangle; start inclusive/end exclusive in frames")
+    p.add_argument("--motion-manifest", type=Path, help="Validated data-only Nexus Motion recipe")
+    p.add_argument("--motion-layer", type=Path, action="append", default=[], help="Extra approved layer in order")
     a = p.parse_args()
     if not 1 <= a.frames <= a.fps*60:
         p.error("Only individual clips up to 60 seconds are supported")
@@ -92,6 +98,15 @@ def main():
     if a.source.stat().st_size > 80*1024*1024:
         p.error("Source exceeds 80 MiB")
     regions = [highlight(v, a.frames) for v in a.highlight]
+    motion = None
+    if a.motion_manifest is not None:
+        if regions or a.motion_manifest.stat().st_size>64*1024:
+            p.error("Motion and highlights are separate bounded recipes")
+        motion=read_motion(json.loads(a.motion_manifest.read_text(encoding="utf-8")),a.frames)
+        if len(a.motion_layer)!=len(motion["layers"])-1 or sum(p.stat().st_size for p in [a.source,*a.motion_layer])>MAX_BYTES:
+            p.error("Invalid Motion input count or byte budget")
+    elif a.motion_layer:
+        p.error("Motion layers require a recipe")
     bin_path = ROOT/"node_modules"/".bin"/"hyperframes"
     gsap = ROOT/"node_modules"/"gsap"/"dist"/"gsap.min.js"
     if not bin_path.is_file() or not gsap.is_file():
@@ -105,16 +120,23 @@ def main():
     env.update(HYPERFRAMES_NO_TELEMETRY="1", DO_NOT_TRACK="1")
     with tempfile.TemporaryDirectory(prefix=".nexus-hf-", dir=a.output.parent) as td:
         work = Path(td).resolve()
-        with Image.open(a.source) as image:
-            if image.format not in ("PNG", "JPEG") or image.n_frames != 1 or image.width*image.height > 40_000_000:
-                p.error("Only single-frame local PNG/JPEG images up to 40 MP")
-            if image.getexif().get(274, 1) != 1:
-                p.error("Normalize EXIF orientation before use")
-            iw, ih = image.size
-            # Lossless pixel transfer after source decode; no generative modification.
-            image.convert("RGB").save(work/"source.png", format="PNG", icc_profile=image.info.get("icc_profile"))
+        if motion is not None:
+            for i,(path,layer) in enumerate(zip([a.source,*a.motion_layer],motion["layers"])):
+                image=load_layer(path,layer,i)
+                image.save(work/f"layer{i}.png",format="PNG",icc_profile=image.info.get("icc_profile"))
+                image.close()
+            (work/"index.html").write_text(motion_composition(width,height,a.frames,a.fps,motion),encoding="utf-8")
+        else:
+            with Image.open(a.source) as image:
+                if image.format not in ("PNG", "JPEG") or getattr(image,"n_frames",1) != 1 or image.width*image.height > 40_000_000:
+                    p.error("Only single-frame local PNG/JPEG images up to 40 MP")
+                if image.getexif().get(274, 1) != 1:
+                    p.error("Normalize EXIF orientation before use")
+                iw, ih = image.size
+                # Lossless pixel transfer after source decode; no generative modification.
+                image.convert("RGB").save(work/"source.png", format="PNG", icc_profile=image.info.get("icc_profile"))
+            (work/"index.html").write_text(composition(width,height,iw,ih,a.frames,a.fps,regions), encoding="utf-8")
         shutil.copyfile(gsap, work/"gsap.min.js")
-        (work/"index.html").write_text(composition(width,height,iw,ih,a.frames,a.fps,regions), encoding="utf-8")
         raw = work/"raw.mp4"
         ready = work/"verified.mp4"
         run([bin_path,"render",work,"-o",raw,"--fps",a.fps,"--workers","1","--low-memory-mode",

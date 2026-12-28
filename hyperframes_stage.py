@@ -1,12 +1,14 @@
 """Explicit HyperFrames scene-to-native MP4 bridge; legacy entries are untouched."""
 import copy
 import math
+import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from PIL import Image
+from hyperframes.motion import read_motion, load_layer, MAX_BYTES
 
 VERSION = "0.10.75"
 CLIP = Path(__file__).resolve().parent / "hyperframes" / "clip.py"
@@ -20,7 +22,7 @@ def source_name(entry):
 
 def recipe(entry, fps):
     cfg = entry.get("hyperframes")
-    if not isinstance(cfg, dict) or set(cfg) != {"version", "frames", "highlights"} or cfg["version"] != VERSION:
+    if not isinstance(cfg, dict) or set(cfg) not in ({"version", "frames", "highlights"},{"version", "frames", "highlights","motion"}) or cfg["version"] != VERSION:
         raise ValueError("Invalid HyperFrames recipe")
     frames = cfg["frames"]
     duration = entry.get("duration_sec", entry.get("duration"))
@@ -40,6 +42,10 @@ def recipe(entry, fps):
         x,y,w,h,start,end=row
         if min(x,y)<0 or min(w,h)<=0 or x+w>1 or y+h>1 or int(start)!=start or int(end)!=end or not 0<=start<end<=frames:
             raise ValueError("Invalid highlight bounds")
+    if "motion" in cfg:
+        motion=read_motion(cfg["motion"],frames)
+        if rows or motion["layers"][0]["file_name"]!=name:
+            raise ValueError("Motion first layer must match original scene source; highlights separate")
     return name,frames,rows
 
 
@@ -61,20 +67,40 @@ def prepare(entries, assets_dir, folder_id, fps, resolution, resolve_asset, *, p
         if path.stat().st_size>80*1024*1024:
             raise ValueError("Source exceeds 80 MiB")
         with Image.open(path) as image:
-            if image.format not in ("PNG","JPEG") or image.n_frames!=1 or image.width*image.height>40_000_000 or image.getexif().get(274,1)!=1:
+            if image.format not in ("PNG","JPEG") or getattr(image,"n_frames",1)!=1 or image.width*image.height>40_000_000 or image.getexif().get(274,1)!=1:
                 raise ValueError("Unsupported source raster")
             image.load()
-        jobs.append((index,path,frames,rows))
+        motion=entry["hyperframes"].get("motion")
+        extras=[]
+        if motion is not None:
+            paths=[path]
+            for layer in motion["layers"][1:]:
+                p=resolve_asset(layer["file_name"],assets_dir,folder_id)
+                if p is None or not Path(p).resolve().is_relative_to(root):
+                    raise ValueError("Motion layer must be inside the scoped assets directory")
+                paths.append(Path(p).resolve())
+            if sum(p.stat().st_size for p in paths)>MAX_BYTES:
+                raise ValueError("Motion layer budget exceeded")
+            for i,(p,layer) in enumerate(zip(paths,motion["layers"])):
+                load_layer(p,layer,i).close()
+            extras=paths[1:]
+        jobs.append((index,path,frames,rows,motion,extras))
     if preflight:
         return entries
     # Unique run-local asset paths. Never update the source manifest or source images.
     work=Path(tempfile.mkdtemp(prefix="nexus-hf-",dir=root))
     result=copy.deepcopy(entries)
-    for index,path,frames,rows in jobs:
+    for index,path,frames,rows,motion,extras in jobs:
         output=work/f"scene_{index+1:04d}.mp4"
         command=[sys.executable,str(CLIP),str(path),str(output),"--resolution",resolution,"--fps",str(fps),"--frames",str(frames)]
         for row in rows:
             command+=["--highlight",",".join(str(x) for x in row)]
+        if motion is not None:
+            manifest=work/f"motion_{index+1:04d}.json"
+            manifest.write_text(json.dumps(motion),encoding="utf-8")
+            command+=["--motion-manifest",str(manifest)]
+            for p in extras:
+                command+=["--motion-layer",str(p)]
         subprocess.run(command,check=True,timeout=920)
         e=result[index]
         relative=output.relative_to(root).as_posix()

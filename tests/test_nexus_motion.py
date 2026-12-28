@@ -1,0 +1,66 @@
+import copy
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from PIL import Image
+from hyperframes.motion import motion_composition, read_motion
+from hyperframes_stage import prepare, recipe
+
+
+def fixture(root, frames=30):
+    paths=[root/"bg.jpg",root/"mid.png",root/"fg.png"]
+    Image.new("RGB",(320,180),"navy").save(paths[0])
+    for path,color in zip(paths[1:],("red","green")):
+        im=Image.new("RGBA",(320,180));im.paste(color,(80,50,130,100));im.save(path)
+    keys=[[[0,0,0,1.12,1],[frames-1,.04,0,1.12,1]],[[0,0,0,1,1],[frames-1,-.10,0,1,1]],[[0,0,0,1,1],[frames-1,.14,0,1,1]]]
+    layers=[{"file_name":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"keyframes":k} for p,k in zip(paths,keys)]
+    return {"scene_id":"synthetic","file_name":"bg.jpg","duration_sec":frames/30,"voiceover_file":"synthetic.wav","voice_start":0,"voice_end":frames/30,
+            "hyperframes":{"version":"0.10.75","frames":frames,"highlights":[],"motion":{"version":1,"layers":layers}}}
+
+
+class MotionTests(unittest.TestCase):
+    def test_contract_and_template(self):
+        with tempfile.TemporaryDirectory() as d:
+            entry=fixture(Path(d));m=entry["hyperframes"]["motion"]
+            self.assertEqual(recipe(entry,30)[1],30)
+            html=motion_composition(1280,720,30,30,m)
+            self.assertEqual(html.count('class="layer"'),3)
+            self.assertEqual(html.count('"ease": "sine.inOut"'),3)
+            self.assertNotIn("https://",html)
+            for change in ("coverage","traversal","end","sha","duplicate","unknown","opacity"):
+                bad=copy.deepcopy(m);base,mid,fg=bad["layers"]
+                if change=="coverage":base["keyframes"][0][1]=.2
+                if change=="traversal":mid["file_name"]="../mid.png"
+                if change=="end":fg["keyframes"][-1][0]=28
+                if change=="sha":mid["sha256"]="no"
+                if change=="duplicate":fg["file_name"]=mid["file_name"]
+                if change=="unknown":fg["html"]="<script>"
+                if change=="opacity":base["keyframes"][0][-1]=.5
+                with self.subTest(change=change),self.assertRaises(ValueError): read_motion(bad,30)
+
+    def test_preflight_scoped_hash_and_handoff(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);e=fixture(root);original=copy.deepcopy(e)
+            resolve=lambda name,*_:root/name
+            with patch("hyperframes_stage.subprocess.run") as run:
+                self.assertIs(prepare([e],root,"",30,"720p",resolve,preflight=True)[0],e)
+                run.assert_not_called()
+                result=prepare([e],root,"",30,"720p",resolve)[0]
+                run.assert_called_once()
+                self.assertIn("--motion-manifest",run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0].count("--motion-layer"),2)
+            self.assertEqual(e,original)
+            self.assertEqual(result["voiceover_file"],e["voiceover_file"])
+            self.assertEqual(result["voice_end"],e["voice_end"])
+            self.assertEqual(result["duration_sec"],e["duration_sec"])
+            self.assertEqual(result["camera_policy"],"native")
+            bad=copy.deepcopy(e);bad["hyperframes"]["motion"]["layers"][1]["sha256"]="0"*64
+            with self.assertRaises(ValueError):prepare([bad],root,"",30,"720p",resolve,preflight=True)
+            with tempfile.TemporaryDirectory() as outside:
+                external=Path(outside)/"mid.png"
+                external.write_bytes((root/"mid.png").read_bytes())
+                with self.assertRaises(ValueError):prepare([e],root,"",30,"720p",lambda name,*_: external if name=="mid.png" else root/name,preflight=True)
+
+if __name__=="__main__":unittest.main()
