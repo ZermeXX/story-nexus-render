@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="310" viewBox="0 0 1200 310" role="img" aria-labelledby="title desc">
+<title id="title">Story Nexus Render</title>
+<desc id="desc">Рендер: видеосегменты сходятся в проверенный мастер.</desc>
+<defs>
+ <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#101326"/><stop offset="1" stop-color="#080d16"/></linearGradient>
+ <linearGradient id="edge"><stop stop-color="#f7ba57"/><stop offset="1" stop-color="#53e1d2"/></linearGradient>
+ <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#26334a" opacity=".45"/></pattern>
+ <clipPath id="frame"><rect x="1" y="1" width="1198" height="308" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+<rect width="1200" height="310" fill="url(#bg)"/>
+<rect x="640" width="560" height="310" fill="url(#grid)"/>
+<path d="M610 310L822 0H1200V310Z" fill="#f7ba57" opacity=".045"/>
+<rect x="27" y="26" width="5" height="258" rx="2.5" fill="url(#edge)"/>
+<g font-family="system-ui,DejaVu Sans,sans-serif">
+ <text x="57" y="62" fill="#f7ba57" font-size="16" font-weight="700" letter-spacing="3">STORY NEXUS</text>
+ <text x="54" y="143" fill="#f7f8ff" font-size="73" font-weight="750">Render<tspan fill="#f7ba57">.</tspan></text>
+ <text x="57" y="186" fill="#d5dfef" font-size="24">Кадр. Сегмент. Мастер.</text>
+ <text x="57" y="224" fill="#9aaac4" font-size="17">Исполняемый контур видеопроизводства</text>
+ <rect x="57" y="250" width="126" height="28" rx="5" fill="#1b2539" stroke="#40516c"/>
+ <text x="120" y="269" text-anchor="middle" font-size="13" font-weight="700" fill="#53e1d2">FREE ONLY</text>
+ <rect x="193" y="250" width="64" height="28" rx="5" fill="#1b2539" stroke="#40516c"/>
+ <text x="225" y="269" text-anchor="middle" font-size="13" font-weight="700" fill="#e8ecf7">CPU</text>
+</g>
+<g transform="translate(655 35)">
+ <rect x="0" y="0" width="495" height="240" rx="14" fill="#0b1221" stroke="#52617f" stroke-width="1.5"/>
+ <g stroke="#56718a" stroke-width="1.6" fill="none"><path d="M99 48H146Q164 48 164 66V112H198"/><path d="M99 120H198"/><path d="M99 192H146Q164 192 164 174V128H198"/><path d="M292 120H350"/></g>
+ <g><rect x="17" y="23" width="82" height="50" rx="6" fill="#24324c" stroke="#6d79a0"/><rect x="17" y="95" width="82" height="50" rx="6" fill="#24324c" stroke="#6d79a0"/><rect x="17" y="167" width="82" height="50" rx="6" fill="#24324c" stroke="#6d79a0"/><path d="M26 65l19-23 15 13 16-19 15 29M26 137l21-28 16 17 13-12 15 23M26 209l16-13 15 9 16-27 18 31" stroke="#a78bfa" fill="none" stroke-width="2"/><circle cx="79" cy="35" r="5" fill="#f7ba57"/><circle cx="79" cy="107" r="5" fill="#53e1d2"/><circle cx="79" cy="179" r="5" fill="#f7ba57"/></g>
+ <rect x="198" y="73" width="94" height="94" rx="9" fill="#18273c" stroke="#f7ba57" stroke-width="2"/>
+ <path d="M213 91h64v58h-64zM221 100h48v40h-48z" fill="none" stroke="#8b663d"/><path d="M235 106l23 14-23 14z" fill="#f7ba57"/>
+ <g fill="#53e1d2"><circle cx="164" cy="112" r="4"/><circle cx="164" cy="128" r="4"/><circle cx="322" cy="120" r="4"/></g>
+ <rect x="350" y="49" width="128" height="142" rx="9" fill="#192a3f" stroke="#53e1d2" stroke-width="2"/><rect x="361" y="61" width="106" height="66" rx="3" fill="#30425c"/><path d="M361 127l30-40 34 28 24-20 18 32" fill="#48887e"/><circle cx="442" cy="79" r="9" fill="#f7ba57"/><path d="M367 145h94M367 156h94M367 167h64" stroke="#586d85" stroke-width="3" stroke-linecap="round"/><circle cx="455" cy="173" r="17" fill="#53e1d2"/><path d="M448 173l5 5 9-11" fill="none" stroke="#102a28" stroke-width="3" stroke-linecap="round"/>
+ <g font-family="system-ui,sans-serif" font-size="12" font-weight="700" fill="#b8c8dc" text-anchor="middle"><text x="245" y="191">FFmpeg</text><text x="414" y="211">Мастер</text></g>
+</g>
+</g><rect x="1" y="1" width="1198" height="308" rx="20" fill="none" stroke="url(#edge)" stroke-opacity=".65" stroke-width="2"/>
+</svg>
