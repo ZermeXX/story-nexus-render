@@ -17,21 +17,22 @@ def run(*args):
     return subprocess.check_output([str(a) for a in args])
 
 def inspect_frames(path):
-    raw=run("ffmpeg","-v","error","-i",path,"-vf","select=eq(n\\,0)+eq(n\\,8)+eq(n\\,15)+eq(n\\,22)+eq(n\\,29),scale=320:180","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-")
-    size=320*180*3
+    raw=run("ffmpeg","-v","error","-i",path,"-vf","select=eq(n\\,0)+eq(n\\,8)+eq(n\\,15)+eq(n\\,22)+eq(n\\,29),scale=1280:720","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-")
+    size=1280*720*3
     assert len(raw)==size*5,len(raw)
     readings=[]
     for i in range(5):
-        im=Image.frombytes("RGB",(320,180),raw[i*size:(i+1)*size])
-        inset=im.getpixel((251,79))
-        caption=sum(1 for r,g,b in im.crop((196,143,305,179)).getdata() if r>140 and g>120 and b>65)
+        im=Image.frombytes("RGB",(1280,720),raw[i*size:(i+1)*size])
+        inset=im.getpixel((1004,316))
+        caption=sum(1 for r,g,b in im.crop((784,572,1220,716)).getdata() if r>140 and g>120 and b>65)
         readings.append((inset,caption))
     for i in (0,2,4):
         r,g,b=readings[i][0]
         assert b>r+30 and b>g+30,readings
     r,g,b=readings[1][0];assert r>150 and g<60 and b<60,readings
     r,g,b=readings[3][0];assert g>150 and r<60 and b<60,readings
-    assert readings[1][1]>40 and readings[3][1]>40,readings
+    assert readings[1][1]>640 and readings[3][1]>640,readings
+    assert all(readings[i][1]<40 for i in (0,2,4)),readings
     return readings
 
 def main():
