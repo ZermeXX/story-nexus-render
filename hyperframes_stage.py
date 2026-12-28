@@ -10,6 +10,7 @@ from pathlib import Path
 from PIL import Image
 from hyperframes.motion import read_motion, load_layer, MAX_BYTES
 from hyperframes.evidence import read_evidence, load_source
+from hyperframes.geo_map import read_map
 
 VERSION = "0.10.75"
 CLIP = Path(__file__).resolve().parent / "hyperframes" / "clip.py"
@@ -23,7 +24,7 @@ def source_name(entry):
 
 def recipe(entry, fps):
     cfg = entry.get("hyperframes")
-    if not isinstance(cfg, dict) or set(cfg) not in ({"version", "frames", "highlights"},{"version", "frames", "highlights","motion"},{"version","frames","highlights","evidence"}) or cfg["version"] != VERSION:
+    if not isinstance(cfg, dict) or set(cfg) not in ({"version", "frames", "highlights"},{"version", "frames", "highlights","motion"},{"version","frames","highlights","evidence"},{"version","frames","highlights","map"}) or cfg["version"] != VERSION:
         raise ValueError("Invalid HyperFrames recipe")
     frames = cfg["frames"]
     duration = entry.get("duration_sec", entry.get("duration"))
@@ -51,6 +52,10 @@ def recipe(entry, fps):
         evidence=read_evidence(cfg["evidence"],frames)
         if rows or evidence["source"]["file_name"]!=name:
             raise ValueError("Evidence source must match scene source; highlights separate")
+    if "map" in cfg:
+        geo=read_map(cfg["map"],frames)
+        if rows or geo["source"]["file_name"]!=name:
+            raise ValueError("Map source must match scene source; highlights separate")
     return name,frames,rows
 
 
@@ -92,13 +97,16 @@ def prepare(entries, assets_dir, folder_id, fps, resolution, resolve_asset, *, p
         evidence=entry["hyperframes"].get("evidence")
         if evidence is not None:
             load_source(path,evidence["source"]).close()
-        jobs.append((index,path,frames,rows,motion,extras,evidence))
+        geo=entry["hyperframes"].get("map")
+        if geo is not None:
+            load_source(path,geo["source"]).close()
+        jobs.append((index,path,frames,rows,motion,extras,evidence,geo))
     if preflight:
         return entries
     # Unique run-local asset paths. Never update the source manifest or source images.
     work=Path(tempfile.mkdtemp(prefix="nexus-hf-",dir=root))
     result=copy.deepcopy(entries)
-    for index,path,frames,rows,motion,extras,evidence in jobs:
+    for index,path,frames,rows,motion,extras,evidence,geo in jobs:
         output=work/f"scene_{index+1:04d}.mp4"
         command=[sys.executable,str(CLIP),str(path),str(output),"--resolution",resolution,"--fps",str(fps),"--frames",str(frames)]
         for row in rows:
@@ -113,6 +121,10 @@ def prepare(entries, assets_dir, folder_id, fps, resolution, resolve_asset, *, p
             manifest=work/f"evidence_{index+1:04d}.json"
             manifest.write_text(json.dumps(evidence),encoding="utf-8")
             command+=["--evidence-manifest",str(manifest)]
+        if geo is not None:
+            manifest=work/f"map_{index+1:04d}.json"
+            manifest.write_text(json.dumps(geo),encoding="utf-8")
+            command+=["--map-manifest",str(manifest)]
         subprocess.run(command,check=True,timeout=920)
         e=result[index]
         relative=output.relative_to(root).as_posix()
