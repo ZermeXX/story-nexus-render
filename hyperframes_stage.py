@@ -11,6 +11,7 @@ from PIL import Image
 from hyperframes.motion import read_motion, load_layer, MAX_BYTES
 from hyperframes.evidence import read_evidence, load_source
 from hyperframes.geo_map import read_map
+from hyperframes.infographic import read_infographic
 
 VERSION = "0.10.75"
 CLIP = Path(__file__).resolve().parent / "hyperframes" / "clip.py"
@@ -24,7 +25,7 @@ def source_name(entry):
 
 def recipe(entry, fps):
     cfg = entry.get("hyperframes")
-    if not isinstance(cfg, dict) or set(cfg) not in ({"version", "frames", "highlights"},{"version", "frames", "highlights","motion"},{"version","frames","highlights","evidence"},{"version","frames","highlights","map"}) or cfg["version"] != VERSION:
+    if not isinstance(cfg, dict) or set(cfg) not in ({"version", "frames", "highlights"},{"version", "frames", "highlights","motion"},{"version","frames","highlights","evidence"},{"version","frames","highlights","map"},{"version","frames","highlights","infographic"}) or cfg["version"] != VERSION:
         raise ValueError("Invalid HyperFrames recipe")
     frames = cfg["frames"]
     duration = entry.get("duration_sec", entry.get("duration"))
@@ -56,6 +57,10 @@ def recipe(entry, fps):
         geo=read_map(cfg["map"],frames)
         if rows or geo["source"]["file_name"]!=name:
             raise ValueError("Map source must match scene source; highlights separate")
+    if "infographic" in cfg:
+        graphic=read_infographic(cfg["infographic"],frames)
+        if rows or graphic["source"]["file_name"]!=name:
+            raise ValueError("Infographic source must match scene source; highlights separate")
     return name,frames,rows
 
 
@@ -100,13 +105,16 @@ def prepare(entries, assets_dir, folder_id, fps, resolution, resolve_asset, *, p
         geo=entry["hyperframes"].get("map")
         if geo is not None:
             load_source(path,geo["source"]).close()
-        jobs.append((index,path,frames,rows,motion,extras,evidence,geo))
+        graphic=entry["hyperframes"].get("infographic")
+        if graphic is not None:
+            load_source(path,graphic["source"]).close()
+        jobs.append((index,path,frames,rows,motion,extras,evidence,geo,graphic))
     if preflight:
         return entries
     # Unique run-local asset paths. Never update the source manifest or source images.
     work=Path(tempfile.mkdtemp(prefix="nexus-hf-",dir=root))
     result=copy.deepcopy(entries)
-    for index,path,frames,rows,motion,extras,evidence,geo in jobs:
+    for index,path,frames,rows,motion,extras,evidence,geo,graphic in jobs:
         output=work/f"scene_{index+1:04d}.mp4"
         command=[sys.executable,str(CLIP),str(path),str(output),"--resolution",resolution,"--fps",str(fps),"--frames",str(frames)]
         for row in rows:
@@ -125,6 +133,10 @@ def prepare(entries, assets_dir, folder_id, fps, resolution, resolve_asset, *, p
             manifest=work/f"map_{index+1:04d}.json"
             manifest.write_text(json.dumps(geo),encoding="utf-8")
             command+=["--map-manifest",str(manifest)]
+        if graphic is not None:
+            manifest=work/f"infographic_{index+1:04d}.json"
+            manifest.write_text(json.dumps(graphic),encoding="utf-8")
+            command+=["--infographic-manifest",str(manifest)]
         subprocess.run(command,check=True,timeout=920)
         e=result[index]
         relative=output.relative_to(root).as_posix()

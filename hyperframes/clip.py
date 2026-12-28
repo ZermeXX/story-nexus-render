@@ -19,6 +19,7 @@ if not __package__:
 from hyperframes.motion import read_motion, load_layer, motion_composition, MAX_BYTES
 from hyperframes.evidence import read_evidence, prepare_evidence
 from hyperframes.geo_map import read_map, prepare_map
+from hyperframes.infographic import read_infographic, prepare_infographic
 SIZES = {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}
 VERSION = "0.10.75"
 
@@ -92,6 +93,7 @@ def main():
     p.add_argument("--motion-layer", type=Path, action="append", default=[], help="Extra approved layer in order")
     p.add_argument("--evidence-manifest", type=Path, help="Validated archival Evidence recipe")
     p.add_argument("--map-manifest", type=Path, help="Validated historical Map recipe")
+    p.add_argument("--infographic-manifest", type=Path, help="Validated historical Infographic recipe")
     a = p.parse_args()
     if not 1 <= a.frames <= a.fps*60:
         p.error("Only individual clips up to 60 seconds are supported")
@@ -102,6 +104,11 @@ def main():
     if a.source.stat().st_size > 80*1024*1024:
         p.error("Source exceeds 80 MiB")
     regions = [highlight(v, a.frames) for v in a.highlight]
+    graphic=None
+    if a.infographic_manifest is not None:
+        if regions or a.motion_manifest is not None or a.motion_layer or a.evidence_manifest is not None or a.map_manifest is not None or a.infographic_manifest.stat().st_size>64*1024:
+            p.error("Infographic is a separate bounded recipe")
+        graphic=read_infographic(json.loads(a.infographic_manifest.read_text(encoding="utf-8")),a.frames)
     geo=None
     if a.map_manifest is not None:
         if regions or a.motion_manifest is not None or a.motion_layer or a.evidence_manifest is not None or a.map_manifest.stat().st_size>64*1024:
@@ -134,7 +141,9 @@ def main():
     env.update(HYPERFRAMES_NO_TELEMETRY="1", DO_NOT_TRACK="1")
     with tempfile.TemporaryDirectory(prefix=".nexus-hf-", dir=a.output.parent) as td:
         work = Path(td).resolve()
-        if geo is not None:
+        if graphic is not None:
+            (work/"index.html").write_text(prepare_infographic(a.source,work,width,height,a.frames,a.fps,graphic),encoding="utf-8")
+        elif geo is not None:
             (work/"index.html").write_text(prepare_map(a.source,work,width,height,a.frames,a.fps,geo),encoding="utf-8")
         elif evidence is not None:
             (work/"index.html").write_text(prepare_evidence(a.source,work,width,height,a.frames,a.fps,evidence),encoding="utf-8")

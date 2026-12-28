@@ -18,6 +18,10 @@ on:
         description: Run bounded synthetic Map CPU acceptance
         type: boolean
         default: false
+      infographic_physical:
+        description: Run bounded synthetic Infographic CPU acceptance
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -37,7 +41,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_renderer_v81.py -v
 
   motion-physical:
-    if: ${{ (github.event_name == 'push' && (contains(github.event.head_commit.message, '[motion-acceptance]') || contains(github.event.head_commit.message, '[evidence-acceptance]') || contains(github.event.head_commit.message, '[map-acceptance]'))) || (github.event_name == 'workflow_dispatch' && (inputs.motion_physical || inputs.evidence_physical || inputs.map_physical)) }}
+    if: ${{ (github.event_name == 'push' && (contains(github.event.head_commit.message, '[motion-acceptance]') || contains(github.event.head_commit.message, '[evidence-acceptance]') || contains(github.event.head_commit.message, '[map-acceptance]') || contains(github.event.head_commit.message, '[infographic-acceptance]'))) || (github.event_name == 'workflow_dispatch' && (inputs.motion_physical || inputs.evidence_physical || inputs.map_physical || inputs.infographic_physical)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
@@ -81,3 +85,12 @@ jobs:
           printf '#!/bin/sh\nexit 99\n' > "$blocked/rclone"
           chmod +x "$blocked/rclone"
           PATH="$blocked:$PATH" python3 tests/map_physical.py
+
+      - name: Synthetic Infographic physical acceptance
+        if: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[infographic-acceptance]')) || (github.event_name == 'workflow_dispatch' && inputs.infographic_physical) }}
+        run: |
+          set -euo pipefail
+          blocked=$(mktemp -d)
+          printf '#!/bin/sh\nexit 99\n' > "$blocked/rclone"
+          chmod +x "$blocked/rclone"
+          PATH="$blocked:$PATH" python3 tests/infographic_physical.py
