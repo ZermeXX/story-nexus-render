@@ -319,7 +319,7 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
         if job["kind"] in ("card_focus","panel_focus","branded_focus"):
             if raster.size!=tuple(cfg["size"]):
                 raise ValueError("card focus source size mismatch")
-            if job["kind"]=="card_focus":
+            if job["kind"]=="card_focus" and "brand_d" not in cfg:
                 return {}
         if "split_pan" in cfg:
             if raster.size!=(3840,2160):
@@ -335,6 +335,11 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
         if p is None or file_fingerprint(p)["sha256"] != b["sha256"]:
             raise ValueError("Brand Kit SHA-256 mismatch or missing: "+name)
         paths[name]=p
+    if "brand_d" in cfg:
+        with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
+            if im.format!="PNG" or im.mode!="RGBA" or im.size!=(1024,1024):
+                raise ValueError("original transparent logo required")
+        return paths
     with Image.open(paths["Histoviva_Master_Frame.png"]) as im:
         if im.size!=(3840,2160) or im.mode!="RGBA" or im.format!="PNG":
             raise ValueError("original UHD alpha frame required")
@@ -437,6 +442,16 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             for region in regions:
                 rgb.paste(rgb.crop(region).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),region)
         if job["kind"]=="card_focus":
+            if "brand_d" in cfg:
+                # Copy approved blank strips from the untouched JPG before UHD fit.
+                strips=[(102,205,390,74,92)]
+                if cfg["brand_d"]=="checklist":
+                    strips.extend([(100,198,2552,18,177),(865,468,1020,62,390),
+                                   (1110,1210,530,48,1272)])
+                for x,y,w,h,dest in strips:
+                    rgb.paste(source.crop((x,y,x+w,y+h)).convert("RGB"),(x,dest))
+                with logo.resize((156,156),Image.Resampling.LANCZOS) as mark:
+                    rgb.paste(mark,(86,66),mark)
             return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
         source=rgb.convert("RGBA")
     canvas=Image.new("RGBA",(3840,2160),"#222222")
@@ -689,6 +704,7 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
         frame=logo=None
         if job["kind"]!="card_focus":
             frame=stack.enter_context(Image.open(paths["Histoviva_Master_Frame.png"]))
+        if job["kind"]!="card_focus" or "brand_d" in job["config"]:
             logo=stack.enter_context(Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]))
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
@@ -958,6 +974,18 @@ def approved_static_layers(manifest, ed, slot, row, job):
             previous=box[2]
         config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
                 "size":size,"boxes":boxes,"frames":slot["frame_count"]}
+        if "brand_d" in spec:
+            decision=_record(ed.get("branding_decision"))
+            name="Histoviva_Logo_01_Dark_Gold_Transparent.png"
+            binding=native_brand_bindings(manifest)[name]
+            if (spec["brand_d"] is not True or external or "typeset" in spec
+                    or size!=[2752,1536] or spec.get("layout") not in ("cards","checklist")
+                    or decision!={"variant":"D","approved_by":"user","scope":"static_branding",
+                                  "layout":spec["layout"],"source_sha256":src["sha256"],
+                                  "logo_sha256":binding["sha256"],"scene_id":slot["scene_id"]}):
+                raise ValueError("unapproved embedded branding change")
+            config["brand_d"]=spec["layout"]
+            return {"kind":"card_focus","config":config,"brand":{name:binding}}
         if "typeset" in spec:
             layout=_record(spec["typeset"])
             items=layout.get("items")
