@@ -315,7 +315,15 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             load_layer(p,layer,i).close()
             paths[name]=p
         return paths
-    load_source(source,cfg["source"]).close()
+    with load_source(source,cfg["source"]) as raster:
+        if "split_pan" in cfg:
+            if raster.size!=(3840,2160):
+                raise ValueError("split pan requires original UHD raster")
+            # Confirm that translation and bicubic sampling only displace blank margins.
+            bg=raster.getpixel((0,0))
+            for x in (0,1804,1984,3788):
+                if raster.crop((x,0,x+52,2160)).getextrema()!=tuple((v,v) for v in bg):
+                    raise ValueError("split pan would clip content or expose a seam")
     paths={}
     for name,b in job["brand"].items():
         p=resolve_asset(b["path"],assets_dir,folder_id)
@@ -367,6 +375,10 @@ def native_states(job, frames):
         return list(range(frames))
     if job["kind"]=="framed_layers":
         results=[tuple(i for i,x in enumerate(job["config"]["layers"]) if x["start"]<=n<x["end"]) for n in range(frames)]
+        if "split_pan" in job["config"]:
+            if frames!=job["config"]["split_pan"]["frames"]:
+                raise ValueError("split pan slot mismatch")
+            return [(state,n) for n,state in enumerate(results)]
         if "base_motion" in job["config"]:
             if frames != job["config"]["base_motion"]["frames"]:
                 raise ValueError("base motion slot mismatch")
@@ -427,7 +439,21 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         return (*pos,fit.width,fit.height)
     if job["kind"]=="framed_layers":
         motion=cfg.get("base_motion")
-        if motion:
+        if "split_pan" in cfg:
+            state,n=state
+            t=n/(cfg["split_pan"]["frames"]-1)
+            dx=48*(2*t*t*(3-2*t)-1)
+            # Keep the original central band intact. Fit once after both translations.
+            with source.copy() as composite:
+                if dx:
+                    for box in ((0,0,1856,2160),(1984,0,3840,2160)):
+                        with source.crop(box) as panel:
+                            with panel.transform(panel.size,Image.Transform.AFFINE,(1,0,-dx,0,1,0),
+                                                 resample=Image.Resampling.BICUBIC,
+                                                 fillcolor=source.getpixel((0,0))) as shifted:
+                                composite.paste(shifted,box)
+                paste(composite,(185,300,3470,1705))
+        elif motion:
             state,n=state
             # Inverse affine sampling keeps fractional positions on long, slow moves.
             # The full raster fits even at the last frame. Brand is composited later.
@@ -770,7 +796,18 @@ def approved_subscribe(brand,slot,job):
 
 def approved_static_layers(manifest, ed, slot, row, job):
     """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
-    if ed.get("frame_required") is not True or job.get("clean_unframed_base") is not True:
+    split="split_pan" in job
+    if split:
+        spec=job["split_pan"]
+        if (job.get("operation")!="framed_layers" or job.get("layers")!=[]
+                or "subscribe" in job or "base_motion" in job
+                or job.get("clean_unframed_base") is not False
+                or not isinstance(spec,dict) or spec!={"fixed_band":[1856,1984],"offset_px":48,
+                    "source_sha256":job["source"]["sha256"],"external_frame_absent":True}
+                or spec["external_frame_absent"] is not True or slot["frame_count"]<2
+                or not re.fullmatch(r"[0-9a-f]{64}",str(spec["source_sha256"]))):
+            raise ValueError("invalid fixed-divider pan")
+    if ed.get("frame_required") is not True or (not split and job.get("clean_unframed_base") is not True):
         raise ValueError("clean unframed base required; never overlay onto a baked frame")
     if row.get("camera_movement") not in ("static", "none") or row.get("transition") not in ("cut","none","hard_cut"):
         raise ValueError("fixed brand cannot be transformed")
@@ -790,6 +827,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
         seen.add(x["path"])
     source={"file_name":Path(job["source"]["path"]).name,"sha256":job["source"]["sha256"]}
     config={"source":source,"layers":layers}
+    if split:
+        config["split_pan"]=dict(spec,frames=slot["frame_count"])
     if "base_motion" in job:
         motion=job["base_motion"]
         key="travel_fraction" if _record(motion).get("type")=="pan_within_fit" else "start_scale"
