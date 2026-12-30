@@ -429,7 +429,13 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         rgb=source.convert("RGB")
         if gain:
             box=tuple(cfg["boxes"][i])
-            rgb.paste(rgb.crop(box).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),box)
+            regions=[box]
+            if cfg.get("symbol_pairs"):
+                # Leave the middle arrow and the surrounding grid stationary.
+                x,y,right,bottom=box
+                regions=[(x,y,620,bottom),(2068,y,right,bottom)]
+            for region in regions:
+                rgb.paste(rgb.crop(region).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),region)
         if job["kind"]=="card_focus":
             return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
         source=rgb.convert("RGBA")
@@ -839,6 +845,9 @@ def approved_static_layers(manifest, ed, slot, row, job):
         boxes=spec.get("boxes")
         external=spec.get("embedded_brand") is False
         checklist=spec.get("layout")=="checklist"
+        pairs=spec.get("layout")=="symbol_pairs"
+        if pairs and (not external or size!=[2688,1512]):
+            raise ValueError("symbol pairs require the unframed template")
         if checklist and (external or size!=[2752,1536]):
             raise ValueError("checklist requires the embedded template")
         if (job.get("operation")!="framed_layers" or job.get("layers")!=[]
@@ -855,9 +864,13 @@ def approved_static_layers(manifest, ed, slot, row, job):
         previous=0
         for index,box in enumerate(boxes):
             if (not isinstance(box,list) or len(box)!=4 or any(type(v)!=int for v in box)
-                    or not max(0 if checklist else previous,w*.04)<=box[0]<box[2]<=w*.96
-                    or not h*(.25 if external else .35)<=box[1]<box[3]<=h*.9):
+                    or not max(0 if checklist or pairs else previous,w*.04)<=box[0]<box[2]<=w*.96
+                    or not h*(.10 if pairs else .25 if external else .35)<=box[1]<box[3]<=h*.9):
                 raise ValueError("unsafe card focus bounds")
+            if pairs:
+                top=160+396*index
+                if not (box[0]==230 and box[2]==2458 and top<=box[1]<box[3]<=top+390):
+                    raise ValueError("unsafe symbol pair bounds")
             if checklist:
                 # Protect checkbox column, header, footer and adjacent criteria.
                 top=530+137*index
@@ -867,6 +880,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
         config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
                 "size":size,"boxes":boxes,"frames":slot["frame_count"]}
         if external:
+            config["symbol_pairs"]=pairs
             brand=native_brand_bindings(manifest)
             # No text is drawn by this recipe.
             brand.pop("Raleway_700Bold.ttf")
