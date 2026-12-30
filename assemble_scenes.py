@@ -838,6 +838,9 @@ def approved_static_layers(manifest, ed, slot, row, job):
         size=spec.get("size")
         boxes=spec.get("boxes")
         external=spec.get("embedded_brand") is False
+        checklist=spec.get("layout")=="checklist"
+        if checklist and (external or size!=[2752,1536]):
+            raise ValueError("checklist requires the embedded template")
         if (job.get("operation")!="framed_layers" or job.get("layers")!=[]
                 or any(k in job for k in ("split_pan","base_motion","subscribe"))
                 or job.get("clean_unframed_base") is not external or ed.get("frame_required") is not True
@@ -846,15 +849,20 @@ def approved_static_layers(manifest, ed, slot, row, job):
                 or slot["frame_count"]<100 or spec.get("source_sha256")!=src["sha256"]
                 or not re.fullmatch(r"[0-9a-f]{64}",str(src["sha256"]))
                 or not isinstance(size,list) or len(size)!=2 or any(type(v)!=int or v<=0 for v in size)
-                or not isinstance(boxes,list) or len(boxes)!=(3 if external else 4)):
+                or not isinstance(boxes,list) or len(boxes)!=(5 if checklist else 3 if external else 4)):
             raise ValueError("invalid embedded card focus")
         w,h=size
         previous=0
-        for box in boxes:
+        for index,box in enumerate(boxes):
             if (not isinstance(box,list) or len(box)!=4 or any(type(v)!=int for v in box)
-                    or not max(previous,w*.04)<=box[0]<box[2]<=w*.96
+                    or not max(0 if checklist else previous,w*.04)<=box[0]<box[2]<=w*.96
                     or not h*(.25 if external else .35)<=box[1]<box[3]<=h*.9):
                 raise ValueError("unsafe card focus bounds")
+            if checklist:
+                # Protect checkbox column, header, footer and adjacent criteria.
+                top=530+137*index
+                if not (770<=box[0]<box[2]<=2180 and top<=box[1]<box[3]<=top+120):
+                    raise ValueError("focus outside checklist text row")
             previous=box[2]
         config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
                 "size":size,"boxes":boxes,"frames":slot["frame_count"]}
