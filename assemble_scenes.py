@@ -316,6 +316,10 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             paths[name]=p
         return paths
     with load_source(source,cfg["source"]) as raster:
+        if job["kind"]=="card_focus":
+            if raster.size!=tuple(cfg["size"]):
+                raise ValueError("card focus source size mismatch")
+            return {}
         if "split_pan" in cfg:
             if raster.size!=(3840,2160):
                 raise ValueError("split pan requires original UHD raster")
@@ -371,6 +375,17 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
+    if job["kind"]=="card_focus":
+        if frames!=job["config"]["frames"]:
+            raise ValueError("card focus slot mismatch")
+        states=[]
+        for i in range(4):
+            length=(i+1)*frames//4-i*frames//4
+            for k in range(length):
+                t=min(k,length-1-k,12)/12
+                gain=round(15*t*t*(3-2*t))
+                states.append((i,gain) if gain else (-1,0))
+        return states
     if job["kind"] in ("map","parallax"):
         return list(range(frames))
     if job["kind"]=="framed_layers":
@@ -405,6 +420,14 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     from hyperframes.evidence import pixel_box
     cfg=job["config"]
+    if job["kind"]=="card_focus":
+        # Keep the embedded brand fixed and preserve the complete raster.
+        i,gain=state
+        rgb=source.convert("RGB")
+        if gain:
+            box=tuple(cfg["boxes"][i])
+            rgb.paste(rgb.crop(box).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),box)
+        return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
     canvas=Image.new("RGBA",(3840,2160),"#222222")
     d=ImageDraw.Draw(canvas)
     gold="#CAA65C"
@@ -586,13 +609,19 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
         finally:
             for im in images: im.close()
         return work/"frame_%06d.png"
-    with load_source(source,job["config"]["source"]) as im, Image.open(paths["Histoviva_Master_Frame.png"]) as frame, Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as logo:
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        im=stack.enter_context(load_source(source,job["config"]["source"]))
+        frame=logo=None
+        if job["kind"]!="card_focus":
+            frame=stack.enter_context(Image.open(paths["Histoviva_Master_Frame.png"]))
+            logo=stack.enter_context(Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]))
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
             if state in saved:
                 os.link(saved[state],dst)
             else:
-                native_recipe_frame(job,im,frame,logo,paths["Raleway_700Bold.ttf"],state,paths).save(dst,format="PNG",compress_level=1)
+                native_recipe_frame(job,im,frame,logo,paths.get("Raleway_700Bold.ttf"),state,paths).save(dst,format="PNG",compress_level=1)
                 saved[state]=dst
     return work/"frame_%06d.png"
 
@@ -796,6 +825,31 @@ def approved_subscribe(brand,slot,job):
 
 def approved_static_layers(manifest, ed, slot, row, job):
     """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
+    if "card_focus" in job:
+        spec=_record(job["card_focus"])
+        src=job["source"]
+        size=spec.get("size")
+        boxes=spec.get("boxes")
+        if (job.get("operation")!="framed_layers" or job.get("layers")!=[]
+                or any(k in job for k in ("split_pan","base_motion","subscribe"))
+                or job.get("clean_unframed_base") is not False or ed.get("frame_required") is not True
+                or row.get("camera_movement")!="static" or row.get("transition")!="cut"
+                or spec.get("embedded_brand") is not True or spec.get("frames")!=slot["frame_count"]
+                or slot["frame_count"]<100 or spec.get("source_sha256")!=src["sha256"]
+                or not re.fullmatch(r"[0-9a-f]{64}",str(src["sha256"]))
+                or not isinstance(size,list) or len(size)!=2 or any(type(v)!=int or v<=0 for v in size)
+                or not isinstance(boxes,list) or len(boxes)!=4):
+            raise ValueError("invalid embedded card focus")
+        w,h=size
+        previous=0
+        for box in boxes:
+            if (not isinstance(box,list) or len(box)!=4 or any(type(v)!=int for v in box)
+                    or not max(previous,w*.04)<=box[0]<box[2]<=w*.96
+                    or not h*.35<=box[1]<box[3]<=h*.9):
+                raise ValueError("unsafe card focus bounds")
+            previous=box[2]
+        return {"kind":"card_focus","config":{"source":{"file_name":Path(src["path"]).name,
+            "sha256":src["sha256"]},"size":size,"boxes":boxes,"frames":slot["frame_count"]}}
     split="split_pan" in job
     if split:
         spec=job["split_pan"]
