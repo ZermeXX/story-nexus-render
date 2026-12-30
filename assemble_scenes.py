@@ -367,6 +367,10 @@ def native_states(job, frames):
         return list(range(frames))
     if job["kind"]=="framed_layers":
         results=[tuple(i for i,x in enumerate(job["config"]["layers"]) if x["start"]<=n<x["end"]) for n in range(frames)]
+        if "base_motion" in job["config"]:
+            if frames != job["config"]["base_motion"]["frames"]:
+                raise ValueError("base motion slot mismatch")
+            return [(state,n) for n,state in enumerate(results)]
         sub=job["config"].get("subscribe")
         if sub:
             return [(state,n-sub["start_frame"] if sub["start_frame"]<=n<sub["start_frame"]+sub["frame_count"] else -1)
@@ -422,7 +426,21 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
     if job["kind"]=="framed_layers":
-        paste(source,(185,300,3470,1705))
+        motion=cfg.get("base_motion")
+        if motion:
+            state,n=state
+            # Inverse affine sampling keeps fractional positions on long, slow moves.
+            # The full raster fits even at the last frame. Brand is composited later.
+            t=n/(motion["frames"]-1)
+            scale=motion["start_scale"]+(1-motion["start_scale"])*t*t*(3-2*t)
+            w,h=3470,1705
+            inv=max(source.width/w,source.height/h)/scale
+            matrix=(inv,0,(source.width-w*inv)/2,0,inv,(source.height-h*inv)/2)
+            with source.transform((w,h),Image.Transform.AFFINE,matrix,
+                                  resample=Image.Resampling.BICUBIC,fillcolor=(0,0,0,0)) as base:
+                canvas.alpha_composite(base,(185,300))
+        else:
+            paste(source,(185,300,3470,1705))
         sub=cfg.get("subscribe")
         if sub:
             state,mov_index=state
@@ -763,7 +781,17 @@ def approved_static_layers(manifest, ed, slot, row, job):
             raise ValueError("invalid PNG layer identity or interval")
         seen.add(x["path"])
     source={"file_name":Path(job["source"]["path"]).name,"sha256":job["source"]["sha256"]}
-    return {"kind":"framed_layers","config":{"source":source,"layers":layers},
+    config={"source":source,"layers":layers}
+    if "base_motion" in job:
+        motion=job["base_motion"]
+        if (job.get("operation")!="framed_layers" or "subscribe" in job
+                or slot["frame_count"]<2 or not isinstance(motion,dict)
+                or set(motion)!={"type","start_scale"} or motion["type"]!="push_in_to_fit"
+                or type(motion["start_scale"]) not in (int,float)
+                or not 0 < motion["start_scale"] < 1):
+            raise ValueError("invalid fixed-brand base motion")
+        config["base_motion"]=dict(motion,frames=slot["frame_count"])
+    return {"kind":"framed_layers","config":config,
             "brand":native_brand_bindings(manifest)}
 
 
