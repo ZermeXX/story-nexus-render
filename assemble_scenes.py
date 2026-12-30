@@ -316,7 +316,7 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             paths[name]=p
         return paths
     with load_source(source,cfg["source"]) as raster:
-        if job["kind"] in ("card_focus","panel_focus"):
+        if job["kind"] in ("card_focus","panel_focus","branded_focus"):
             if raster.size!=tuple(cfg["size"]):
                 raise ValueError("card focus source size mismatch")
             if job["kind"]=="card_focus":
@@ -377,7 +377,7 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
-    if job["kind"] in ("card_focus","panel_focus"):
+    if job["kind"] in ("card_focus","panel_focus","branded_focus"):
         if frames!=job["config"]["frames"]:
             raise ValueError("card focus slot mismatch")
         states=[]
@@ -471,7 +471,41 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
-    if job["kind"]=="panel_focus":
+    if job["kind"]=="branded_focus":
+        # The verified JPG is a reference only. Never composite its baked type.
+        layout=cfg["typeset"]
+        active,gain=state
+        def line(text,x,y,size,w,h,emphasis=0):
+            font=ImageFont.truetype(str(font_path),size)
+            l,t,r,b=font.getbbox(text)
+            if r-l+4>w or b-t+4>h:
+                raise ValueError("typeset line exceeds reserved area")
+            pos=(1100-l if x is None else x-(r+l)//2,y-(b+t)//2)
+            if emphasis:
+                # Fade only the extra stroke, preserving the original gold fill.
+                tone=tuple(round(34+(v-34)*emphasis/15) for v in (202,166,92))
+                d.text(pos,text,font=font,fill=gold,stroke_width=2,stroke_fill=tone)
+            else:
+                d.text(pos,text,font=font,fill=gold)
+        line(layout["section"],3090,200,56,1100,98)
+        if cfg["checklist"]:
+            line(layout["title"],1920,440,120,3200,180)
+            for k,text in enumerate(layout["items"]):
+                y=810+190*k
+                d.rectangle((875,y-61,997,y+61),outline=gold,width=5)
+                line(text,None,y,110,1940,146,gain if active==k else 0)
+            line(layout["footer"],1920,1920,84,2800,120)
+        else:
+            line(layout["title"],1920,500,126,3200,190)
+            for k,item in enumerate(layout["items"]):
+                x=600+k*880
+                strength=gain if active==k else 0
+                d.rectangle((x-360,835,x+360,1840),outline=gold,width=4)
+                line(item[0],x,1000,78,660,120,strength)
+                line("?",x,1320,340,460,390,strength)
+                for y,text in zip((1660,) if len(item)==2 else (1615,1705),item[1:]):
+                    line(text,x,y,68,660,84,strength)
+    elif job["kind"]=="panel_focus":
         if "captions" in cfg:
             left,_,width,_=paste(source,(185,300,3470,1560))
             def centered(text,cx,cy,size,limit):
@@ -924,6 +958,24 @@ def approved_static_layers(manifest, ed, slot, row, job):
             previous=box[2]
         config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
                 "size":size,"boxes":boxes,"frames":slot["frame_count"]}
+        if "typeset" in spec:
+            layout=_record(spec["typeset"])
+            items=layout.get("items")
+            keys={"title","section","items"}
+            if checklist:
+                keys.add("footer")
+            if (external or size!=[2752,1536] or set(layout)!=keys
+                    or spec.get("layout") not in ("checklist","cards")
+                    or not isinstance(items,list) or len(items)!=len(boxes)
+                    or (not checklist and any(not isinstance(item,list) or len(item) not in (2,3)
+                                               for item in items))):
+                raise ValueError("invalid typeset layout")
+            lines=[layout[k] for k in keys-{"items"}]
+            lines.extend(items if checklist else [v for item in items for v in item])
+            if any(not isinstance(v,str) or not v.strip() or not v.isprintable() for v in lines):
+                raise ValueError("invalid typeset copy")
+            config.update(typeset=layout,checklist=checklist)
+            return {"kind":"branded_focus","config":config,"brand":native_brand_bindings(manifest)}
         if external:
             config["symbol_pairs"]=pairs
             brand=native_brand_bindings(manifest)
