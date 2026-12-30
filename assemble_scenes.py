@@ -316,10 +316,11 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             paths[name]=p
         return paths
     with load_source(source,cfg["source"]) as raster:
-        if job["kind"]=="card_focus":
+        if job["kind"] in ("card_focus","panel_focus"):
             if raster.size!=tuple(cfg["size"]):
                 raise ValueError("card focus source size mismatch")
-            return {}
+            if job["kind"]=="card_focus":
+                return {}
         if "split_pan" in cfg:
             if raster.size!=(3840,2160):
                 raise ValueError("split pan requires original UHD raster")
@@ -343,7 +344,8 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
     with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
         if im.format!="PNG" or im.mode!="RGBA":
             raise ValueError("original transparent logo required")
-    ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
+    if job["kind"]!="panel_focus":
+        ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
     for layer in cfg.get("layers",[]):
         p=resolve_asset(layer["path"],assets_dir,folder_id)
         if p is None or file_fingerprint(p)["sha256"] != layer["sha256"]:
@@ -375,12 +377,13 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
-    if job["kind"]=="card_focus":
+    if job["kind"] in ("card_focus","panel_focus"):
         if frames!=job["config"]["frames"]:
             raise ValueError("card focus slot mismatch")
         states=[]
-        for i in range(4):
-            length=(i+1)*frames//4-i*frames//4
+        count=len(job["config"]["boxes"])
+        for i in range(count):
+            length=(i+1)*frames//count-i*frames//count
             for k in range(length):
                 t=min(k,length-1-k,12)/12
                 gain=round(15*t*t*(3-2*t))
@@ -420,14 +423,16 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     from hyperframes.evidence import pixel_box
     cfg=job["config"]
-    if job["kind"]=="card_focus":
-        # Keep the embedded brand fixed and preserve the complete raster.
+    if job["kind"] in ("card_focus","panel_focus"):
+        # Apply gain before fitting, without moving the source or branding.
         i,gain=state
         rgb=source.convert("RGB")
         if gain:
             box=tuple(cfg["boxes"][i])
             rgb.paste(rgb.crop(box).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),box)
-        return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
+        if job["kind"]=="card_focus":
+            return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
+        source=rgb.convert("RGBA")
     canvas=Image.new("RGBA",(3840,2160),"#222222")
     d=ImageDraw.Draw(canvas)
     gold="#CAA65C"
@@ -460,7 +465,9 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
-    if job["kind"]=="framed_layers":
+    if job["kind"]=="panel_focus":
+        paste(source,(185,300,3470,1705))
+    elif job["kind"]=="framed_layers":
         motion=cfg.get("base_motion")
         if "split_pan" in cfg:
             state,n=state
@@ -830,26 +837,33 @@ def approved_static_layers(manifest, ed, slot, row, job):
         src=job["source"]
         size=spec.get("size")
         boxes=spec.get("boxes")
+        external=spec.get("embedded_brand") is False
         if (job.get("operation")!="framed_layers" or job.get("layers")!=[]
                 or any(k in job for k in ("split_pan","base_motion","subscribe"))
-                or job.get("clean_unframed_base") is not False or ed.get("frame_required") is not True
+                or job.get("clean_unframed_base") is not external or ed.get("frame_required") is not True
                 or row.get("camera_movement")!="static" or row.get("transition")!="cut"
-                or spec.get("embedded_brand") is not True or spec.get("frames")!=slot["frame_count"]
+                or type(spec.get("embedded_brand")) is not bool or spec.get("frames")!=slot["frame_count"]
                 or slot["frame_count"]<100 or spec.get("source_sha256")!=src["sha256"]
                 or not re.fullmatch(r"[0-9a-f]{64}",str(src["sha256"]))
                 or not isinstance(size,list) or len(size)!=2 or any(type(v)!=int or v<=0 for v in size)
-                or not isinstance(boxes,list) or len(boxes)!=4):
+                or not isinstance(boxes,list) or len(boxes)!=(3 if external else 4)):
             raise ValueError("invalid embedded card focus")
         w,h=size
         previous=0
         for box in boxes:
             if (not isinstance(box,list) or len(box)!=4 or any(type(v)!=int for v in box)
                     or not max(previous,w*.04)<=box[0]<box[2]<=w*.96
-                    or not h*.35<=box[1]<box[3]<=h*.9):
+                    or not h*(.25 if external else .35)<=box[1]<box[3]<=h*.9):
                 raise ValueError("unsafe card focus bounds")
             previous=box[2]
-        return {"kind":"card_focus","config":{"source":{"file_name":Path(src["path"]).name,
-            "sha256":src["sha256"]},"size":size,"boxes":boxes,"frames":slot["frame_count"]}}
+        config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
+                "size":size,"boxes":boxes,"frames":slot["frame_count"]}
+        if external:
+            brand=native_brand_bindings(manifest)
+            # No text is drawn by this recipe.
+            brand.pop("Raleway_700Bold.ttf")
+            return {"kind":"panel_focus","config":config,"brand":brand}
+        return {"kind":"card_focus","config":config}
     split="split_pan" in job
     if split:
         spec=job["split_pan"]
