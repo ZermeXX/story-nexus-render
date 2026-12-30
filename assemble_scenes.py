@@ -344,7 +344,7 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
     with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
         if im.format!="PNG" or im.mode!="RGBA":
             raise ValueError("original transparent logo required")
-    if job["kind"]!="panel_focus":
+    if job["kind"]!="panel_focus" or "captions" in cfg:
         ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
     for layer in cfg.get("layers",[]):
         p=resolve_asset(layer["path"],assets_dir,folder_id)
@@ -472,7 +472,21 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
     if job["kind"]=="panel_focus":
-        paste(source,(185,300,3470,1705))
+        if "captions" in cfg:
+            left,_,width,_=paste(source,(185,300,3470,1560))
+            def centered(text,cx,cy,size,limit):
+                font=ImageFont.truetype(str(font_path),size)
+                bounds=d.textbbox((cx,cy),text,font=font,anchor="mm")
+                if (bounds[0]<cx-limit or bounds[2]>cx+limit or
+                        bounds[1]<cy-55 or bounds[3]>cy+55):
+                    raise ValueError("panel caption exceeds safe area")
+                d.text((cx,cy),text,font=font,anchor="mm",fill=gold)
+            centered(cfg["heading"],1920,200,66,1350)
+            for text,(x,_,right,_) in zip(cfg["captions"],cfg["boxes"]):
+                cx=left+round(width*(x+right)/(2*source.width))
+                centered(text,cx,1925,56,430)
+        else:
+            paste(source,(185,300,3470,1705))
     elif job["kind"]=="framed_layers":
         motion=cfg.get("base_motion")
         if "split_pan" in cfg:
@@ -846,6 +860,17 @@ def approved_static_layers(manifest, ed, slot, row, job):
         external=spec.get("embedded_brand") is False
         checklist=spec.get("layout")=="checklist"
         pairs=spec.get("layout")=="symbol_pairs"
+        captioned=spec.get("layout")=="captioned_panels"
+        if captioned:
+            texts=spec.get("captions")
+            heading=spec.get("heading")
+            if (not external or size!=[2752,1536] or not isinstance(texts,list) or len(texts)!=3
+                    or boxes!=[[x,178,x+700,1218] for x in (150,1026,1902)]
+                    or any(not isinstance(t,str) or not t.strip() or "\n" in t for t in texts+[heading])
+                    or "; ".join(texts+[heading])+"." not in job.get("individual_instruction","")):
+                raise ValueError("unverified panel layout or captions")
+        elif "captions" in spec or "heading" in spec:
+            raise ValueError("unexpected panel text")
         if pairs and (not external or size!=[2688,1512]):
             raise ValueError("symbol pairs require the unframed template")
         if checklist and (external or size!=[2752,1536]):
@@ -865,7 +890,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
         for index,box in enumerate(boxes):
             if (not isinstance(box,list) or len(box)!=4 or any(type(v)!=int for v in box)
                     or not max(0 if checklist or pairs else previous,w*.04)<=box[0]<box[2]<=w*.96
-                    or not h*(.10 if pairs else .25 if external else .35)<=box[1]<box[3]<=h*.9):
+                    or not h*(.10 if pairs or captioned else .25 if external else .35)<=box[1]<box[3]<=h*.9):
                 raise ValueError("unsafe card focus bounds")
             if pairs:
                 top=160+396*index
@@ -882,8 +907,10 @@ def approved_static_layers(manifest, ed, slot, row, job):
         if external:
             config["symbol_pairs"]=pairs
             brand=native_brand_bindings(manifest)
-            # No text is drawn by this recipe.
-            brand.pop("Raleway_700Bold.ttf")
+            if captioned:
+                config.update(captions=texts,heading=heading)
+            else:
+                brand.pop("Raleway_700Bold.ttf")
             return {"kind":"panel_focus","config":config,"brand":brand}
         return {"kind":"card_focus","config":config}
     split="split_pan" in job
