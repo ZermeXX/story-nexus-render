@@ -55,6 +55,22 @@ def normalize(o):
     return o
 
 
+
+def require_production_ready(manifest):
+    """Do not silently render a manifest explicitly marked as unfinished."""
+    notes = manifest.get("production_notes")
+    if not isinstance(notes, dict) or notes.get("production_ready") is not False:
+        return
+    reasons = notes.get("unsupported_or_manual")
+    details = ""
+    if isinstance(reasons, list):
+        details = "\n" + "\n".join(f"- {reason}" for reason in reasons if isinstance(reason, str))
+    raise SystemExit(
+        "[P0-GUARD] production_notes.production_ready=false: "
+        "finish the approved production instructions before rendering." + details
+    )
+
+
 def run(cmd, capture=False):
     print(f"{NL}[EXEC]: " + (" ".join(str(c) for c in cmd) if isinstance(cmd, list) else str(cmd)), flush=True)
     if capture:
@@ -867,6 +883,7 @@ def main():
     if not path.is_file():
         path = Path("current_manifest.json")
     manifest = normalize(scrub(json.loads(path.read_text(encoding="utf-8"))))
+    require_production_ready(manifest)
 
     entries = manifest.get("timeline") or manifest.get("scenes") or []
     if not entries:
