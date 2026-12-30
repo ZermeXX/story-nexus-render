@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import time
+import wave
+from fractions import Fraction
 from pathlib import Path
 
 NL = chr(10)
@@ -71,6 +73,264 @@ def require_production_ready(manifest):
     )
 
 
+def _record(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _sample_integer(value):
+    return type(value) is int and 0 <= value <= 2**53-1
+
+
+def _nearest(numerator, denominator):
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def _matches_samples(value, samples, rate):
+    return (type(value) in (int, float) and math.isfinite(value)
+            and math.floor(value * rate + .5) == samples)
+
+
+def read_approved_scene_boundaries(manifest, fps):
+    """Port of Studio manifestV21.readApprovedSceneBoundaries; no timing mutation."""
+    notes = _record(manifest.get("production_notes"))
+    inv = _record(notes.get("invariants"))
+    if inv.get("boundaries_unchanged") is not True:
+        return None
+    def fail(reason):
+        raise ValueError("[APPROVED TIMELINE] " + reason)
+    rate, total, count = (inv.get(k) for k in ("sample_rate", "master_samples", "shot_map_count"))
+    editorial = _record(notes.get("editorial_by_scene"))
+    if not all(_sample_integer(x) and x > 0 for x in (rate, total, count, fps)):
+        fail("invalid sample rate, sample count, shot count or fps")
+    if rate != 48000:
+        fail("existing master audio pipeline requires 48000 Hz")
+    if len(editorial) != count:
+        fail("editorial registry count mismatch")
+    rows = manifest.get("timeline", manifest.get("scenes"))
+    if not isinstance(rows, list) or len(rows) != count:
+        fail("timeline count mismatch")
+    slots, seen, cursor = [], set(), 0
+    for row in rows:
+        sid = _record(row).get("scene_id")
+        if not isinstance(sid, str) or sid in seen or sid not in editorial:
+            fail("unknown or duplicate scene: " + str(sid))
+        b = _record(_record(editorial[sid]).get("boundary"))
+        start, end, spoken_start, spoken_end = (b.get(k) for k in
+            ("start_sample", "end_sample", "spoken_start_sample", "spoken_end_sample"))
+        if (b.get("id") != sid or not all(_sample_integer(x) for x in
+                (start, end, spoken_start, spoken_end)) or start != cursor
+                or end <= start or spoken_end < spoken_start or spoken_end > total):
+            fail(sid + ": inconsistent sample boundary")
+        fs, fe = _nearest(start * fps, rate), _nearest(end * fps, rate)
+        if fe <= fs:
+            fail(sid + ": slot is shorter than one output frame")
+        slots.append(dict(scene_id=sid, sample_rate=rate, start_sample=start, end_sample=end,
+                          spoken_start_sample=spoken_start, spoken_end_sample=spoken_end,
+                          frame_start=fs, frame_end_exclusive=fe, frame_count=fe-fs))
+        seen.add(sid)
+        cursor = end
+    if cursor != total:
+        fail("last sample differs from master sample count")
+    for key in ("timeline", "scenes"):
+        if key not in manifest:
+            continue
+        arr = manifest[key]
+        if not isinstance(arr, list) or len(arr) != count:
+            fail(key + ": scene count mismatch")
+        for row, slot in zip(arr, slots):
+            sid, start, end = (slot[k] for k in ("scene_id", "start_sample", "end_sample"))
+            if _record(row).get("scene_id") != sid:
+                fail(key + ": scene order mismatch")
+            aliases = {"start_sec": start, "end_sec": end, "duration_sec": end-start,
+                       "duration": end-start, "start_time": start}
+            for alias, samples in aliases.items():
+                if alias in row and not _matches_samples(row[alias], samples, rate):
+                    fail(sid + ": " + key + "." + alias + " conflicts with approved samples")
+            if "duration" not in row and "duration_sec" not in row:
+                fail(sid + ": missing duration alias")
+    for mapping, key in ((manifest, "total_duration_sec"), (inv, "master_duration_s")):
+        if key in mapping and not _matches_samples(mapping[key], total, rate):
+            fail(key + " conflicts with master samples")
+    if "total_scenes" in manifest and manifest["total_scenes"] != count:
+        fail("total_scenes mismatch")
+    if fps == 30 and "30fps_total_frames" in inv and inv["30fps_total_frames"] != slots[-1]["frame_end_exclusive"]:
+        fail("30fps_total_frames mismatch")
+    return slots
+
+
+def verify_approved_master(manifest, slots, assets_dir, folder_id):
+    """Read the existing master once; no resampling, gain, fades, or segment slicing."""
+    notes = manifest["production_notes"]
+    inv, declared, audio = notes["invariants"], _record(notes.get("master_wav")), _record(manifest.get("master_audio"))
+    rate, samples = slots[-1]["sample_rate"], slots[-1]["end_sample"]
+    name, sha = declared.get("path"), declared.get("sha256")
+    if (not isinstance(name, str) or Path(name).suffix.lower() != ".wav"
+            or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)
+            or sha.lower() != str(inv.get("master_sha256", "")).lower()
+            or declared.get("sample_rate") != rate or declared.get("samples") != samples
+            or audio.get("file_name") != name or not _matches_samples(audio.get("duration_sec"), samples, rate)):
+        raise ValueError("[MASTER WAV] missing or conflicting original path, SHA-256, rate, samples or duration")
+    if (audio.get("start_timecode", "00:00:00") != "00:00:00"
+            or audio.get("volume", 1) != 1 or audio.get("fade_in_sec", 0) != 0
+            or audio.get("fade_out_sec", 0) != 0):
+        raise ValueError("[MASTER WAV] offset, gain and fades are prohibited on the approved master")
+    path = resolve_asset(name, assets_dir, folder_id)
+    if path is None or file_fingerprint(path)["sha256"] != sha.lower():
+        raise ValueError("[MASTER WAV] original file missing or SHA-256 mismatch: " + name)
+    with wave.open(str(path), "rb") as wav:
+        if wav.getframerate() != rate or wav.getnframes() != samples or wav.getcomptype() != "NONE":
+            raise ValueError("[MASTER WAV] PCM header does not match approved sample count/rate")
+        remaining = samples
+        while remaining:
+            n = min(remaining, 65536)
+            if len(wav.readframes(n)) != n * wav.getsampwidth() * wav.getnchannels():
+                raise ValueError("[MASTER WAV] truncated PCM data")
+            remaining -= n
+    return path
+
+
+def _entry_asset(entry):
+    a = _record(entry.get("assets"))
+    return entry.get("file_name") or entry.get("video_file") or a.get("video_file") or a.get("image_reference")
+
+
+def prepare_approved_motion(manifest, entries, slots):
+    """Compile supported existing V8.1 operations. Never activate reference-only recipes.
+    A physical receipt binds an already composed clip; working JPGs are not final layouts.
+    Return reasons per scene rather than approximating unsupported editorial instructions.
+    """
+    editorial = manifest["production_notes"]["editorial_by_scene"]
+    errors, planned = [], []
+    for entry, slot in zip(entries, slots):
+        sid = slot["scene_id"]
+        ed = _record(editorial[sid])
+        motion, reg = _record(ed.get("motion")), _record(ed.get("register"))
+        receipt = _record(reg.get("render_receipt"))
+        mode, status = motion.get("mode"), motion.get("status")
+        a = _record(entry.get("assets"))
+        reasons = []
+        if "_approved_slot" in entry or "_approved_asset_sha256" in entry:
+            reasons.append("reserved internal renderer field")
+        if "hyperframes" in entry:
+            reasons.append("HyperFrames BLOCKED")
+        if (entry.get("source_audio_enabled") is not False or any(entry.get(k) or a.get(k) for k in
+                ("voiceover_file", "audio_file", "ambient_audio"))):
+            reasons.append("approved continuous master requires muted source and no per-scene audio")
+        if entry.get("cta_config") or entry.get("brand_identity_visible") is not False or any(entry.get(k) for k in
+                ("text_overlay", "lower_third", "location", "date_era")):
+            reasons.append("additional CTA/branding/text requires verified composition; no duplicate overlays")
+        if motion.get("id") != sid or any(motion.get(k) != slot[k] for k in ("start_sample", "end_sample")):
+            reasons.append("motion registry differs from approved boundary")
+        source = _entry_asset(entry)
+        suffix = Path(str(source or "")).suffix.lower()
+        camera = entry.get("camera_movement", "static")
+        framed = ed.get("frame_required") is not False
+        if suffix not in (".jpg", ".jpeg", ".png", ".mp4", ".mov"):
+            reasons.append("approved source must be JPG/PNG or existing video")
+        if mode not in ("keep", "evidence", "map", "infographic", "motion"):
+            reasons.append("unknown Nexus Motion mode: " + str(mode))
+        if status not in ("unchanged", "keep_accepted_existing", "alternate_only_keep_existing_mp4", "keep_existing_reference"):
+            reasons.append(f"Nexus Motion {mode}/{status}: {motion.get('reason_ru') or 'no approved executable recipe'}")
+        compiled = dict(entry)
+        # An existing pre-composed, physically checked MP4 can execute its individual motion
+        # as-is, but only when the manifest selects that exact file and the hash matches.
+        if receipt:
+            sha = receipt.get("mp4_sha256")
+            if (reg.get("montage_status") != "PHYSICAL_SEGMENT_PASS_SAVED"
+                    or receipt.get("id") != sid or receipt.get("decode") != "PASS"
+                    or receipt.get("ffprobe") != "PASS" or receipt.get("visual_sample_checked") is not True
+                    or receipt.get("audio_streams") != 0 or not isinstance(sha, str)
+                    or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)
+                    or suffix != ".mp4" or any(receipt.get(k) != slot[k] for k in
+                        ("start_sample", "end_sample", "frame_start", "frame_end_exclusive"))
+                    or receipt.get("video_frames") != slot["frame_count"]):
+                reasons.append("select the exact physically checked MP4 with matching hash and global frames")
+            else:
+                compiled["_approved_asset_sha256"] = sha.lower()
+            if camera not in ("static", "none") or entry.get("transition", "cut") not in ("cut", "none", "hard_cut"):
+                reasons.append("do not reanimate or alter a physically composed clip")
+            compiled["video_duration_mode"] = "native"
+        else:
+            # Only explicit, native V8.1 fullscreen operations on an identified approved
+            # unframed source are executable; never interpret Russian free-form decisions.
+            if framed or mode not in ("keep", "map"):
+                reasons.append("fixed frame/text, archive or element animation needs a composed approved asset")
+            if ed.get("cinematic_without_logo") is not True:
+                reasons.append("no explicit unframed composition approval")
+            if reg.get("individual_decision_completeness") != "AVAILABLE_APPROVAL_DETAILS_RECORDED":
+                reasons.append("individual decision not fully reconstructed")
+            if reg.get("working_file_binding_status") != "EXACT_USER_APPROVED_INPUT_MATERIALIZED":
+                reasons.append("exact approved source binding incomplete")
+            if Path(str(source or "")).name != reg.get("working_file_name"):
+                reasons.append("selected source differs from approved working file")
+            if mode == "map" and suffix not in (".mp4", ".mov"):
+                reasons.append("map requires existing accepted animated video")
+            if camera not in ("static", "none"):
+                if "camera_zoom" not in entry:
+                    reasons.append("explicit approved camera_zoom is required; no default zoom")
+                if framed or suffix not in (".jpg", ".jpeg", ".png") or entry.get("camera_policy", "cinematic") != "cinematic":
+                    reasons.append("native camera motion only on approved unframed still")
+                else:
+                    try:
+                        cinematic_camera_filter(entry, 3840, 2160, 30, 1)
+                    except (ValueError, TypeError) as exc:
+                        reasons.append(str(exc))
+            if suffix in (".mp4", ".mov") and entry.get("video_duration_mode", "native") not in ("native", "hybrid"):
+                reasons.append("video stretch/loop/freeze cannot be inferred from editorial instructions")
+            compiled.setdefault("video_duration_mode", "native" if suffix in (".mp4", ".mov") else "freeze")
+        if reg.get("archive_release_status") == "REQUIRES_ITEM_PROVENANCE_AND_RIGHTS_BEFORE_FINAL_RELEASE":
+            reasons.append("archive provenance and rights still pending")
+        if reasons:
+            errors.extend(f"{sid}: {r}" for r in reasons)
+        compiled["_approved_slot"] = slot
+        planned.append(compiled)
+    if errors:
+        raise ValueError("[NEXUS MOTION] Unsupported or unapproved instructions:\n" + "\n".join(errors))
+    return planned
+
+
+def approved_concat_text(segments, timings, fps):
+    # FFconcat uses integer microseconds. Quantize absolute starts, then subtract,
+    # not independently rounded durations, to avoid cumulative timestamp drift.
+    lines = []
+    for path, t in zip(segments, timings):
+        start = _nearest(t["frame_start"] * 1000000, fps)
+        end = _nearest(t["frame_end_exclusive"] * 1000000, fps)
+        escaped = str(path.resolve()).replace("'", "'\\''")
+        lines.append(f"file '{escaped}'\nduration {(end-start)/1000000:.6f}\n")
+    return "".join(lines)
+
+
+def approved_master_command(concat_list, master, output, bitrate, rate, fps):
+    # AAC delivery encoding only. Never loudnorm, pad, trim, split, or mix the master.
+    return ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
+            "-i", str(master), "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", f"{bitrate}k",
+            "-movie_timescale", str(rate), "-video_track_timescale", str(fps*1000),
+            "-movflags", "+faststart", str(output)]
+
+
+def validate_approved_output(info, slots, fps):
+    last = slots[-1]
+    total_frames, samples, rate = (last[k] for k in ("frame_end_exclusive", "end_sample", "sample_rate"))
+    if (info.get("video_frames") != total_frames or info.get("audio_sample_rate") != rate
+            or info.get("audio_samples") != samples or info.get("audio_start_pts") != 0
+            or info.get("video_start_pts") != 0 or info.get("video_duration_exact") != str(Fraction(total_frames, fps))):
+        raise ValueError(f"[APPROVED OUTPUT] expected {total_frames} frames and {samples} audio samples; got {info}")
+
+
+def validate_approved_video_pts(path, frames, fps):
+    # Packet PTS validation does not decode or re-encode film frames.
+    result = run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                  "-show_packets", "-show_streams", "-show_entries",
+                  "packet=pts:stream=time_base", "-of", "json", str(path)], capture=True)
+    data = json.loads(result.stdout)
+    tick = Fraction(data["streams"][0]["time_base"])
+    pts = sorted(int(packet["pts"]) for packet in data["packets"])
+    if len(pts) != frames or any(p*tick != Fraction(i, fps) for i, p in enumerate(pts)):
+        raise ValueError("[APPROVED OUTPUT] video packet timestamps do not match global frame grid")
+
+
 def run(cmd, capture=False):
     print(f"{NL}[EXEC]: " + (" ".join(str(c) for c in cmd) if isinstance(cmd, list) else str(cmd)), flush=True)
     if capture:
@@ -103,7 +363,18 @@ def probe(path):
             return value if math.isfinite(value) else None
         except (ValueError, TypeError):
             return None
-    return {"duration": dur, "video_duration": video_duration, "audio_duration": stream_duration(a),
+    def exact_duration(stream):
+        try:
+            return Fraction(stream["time_base"]) * int(stream["duration_ts"])
+        except (KeyError, ValueError, TypeError, ZeroDivisionError):
+            return None
+    audio_exact, video_exact = exact_duration(a or {}), exact_duration(v)
+    audio_rate = int((a or {}).get("sample_rate") or 0)
+    return {"audio_sample_rate": audio_rate, "audio_samples": int(audio_exact * audio_rate)
+            if audio_exact is not None and (audio_exact * audio_rate).denominator == 1 else None,
+            "audio_start_pts": (a or {}).get("start_pts"), "video_start_pts": v.get("start_pts"),
+            "video_duration_exact": str(video_exact) if video_exact is not None else None,
+            "duration": dur, "video_duration": video_duration, "audio_duration": stream_duration(a),
             "video_frames": int(v["nb_frames"]) if str(v.get("nb_frames", "")).isdigit() else None, "has_audio": a is not None, "has_video": bool(v),
             "width": v.get("width"), "height": v.get("height"),
             "fps": v.get("avg_frame_rate"),
@@ -284,6 +555,29 @@ def scene_timing(entry, vid_path, voice_path=None, sentence_pad=0.35, fps=24):
         raise ValueError("Unsupported video_duration_mode: " + mode)
     info = probe(vid_path)
     source = info["video_duration"] or info["duration"]
+    slot = entry.get("_approved_slot")
+    if slot is not None:
+        dur = slot["frame_count"] / fps
+        if voice_path:
+            raise ValueError("approved master cannot be used as scene voiceover")
+        sha = entry.get("_approved_asset_sha256")
+        if sha and (file_fingerprint(vid_path)["sha256"] != sha or info["video_frames"] != slot["frame_count"]
+                    or info["has_audio"] or (info["width"], info["height"]) != (3840, 2160)
+                    or info["video_duration_exact"] != str(Fraction(slot["frame_count"], fps))
+                    or info["video_start_pts"] != 0):
+            raise ValueError("physically checked MP4 hash, frame count, audio or UHD mismatch")
+        if not still:
+            if not math.isfinite(source) or source <= 0:
+                raise ValueError("invalid approved source duration")
+            # Never trim approved motion or extend it without the existing explicit hybrid policy.
+            extension = dur - source
+            limit = float(entry.get("max_extension_sec", 2.0))
+            if not math.isfinite(limit) or not 0 <= limit <= 2:
+                raise ValueError("invalid approved hybrid limit")
+            if extension < -1/fps or extension > (limit if mode == "hybrid" else 1/fps) + 1e-6:
+                raise ValueError("approved video duration conflicts with global frame slot; no implicit long hold")
+        return dur, {"mode": mode, "source_duration_sec": source, "voice_start_sec": 0.0,
+                     "output_frames": slot["frame_count"]}
     if mode in ("native", "hybrid") and not still:
         if not math.isfinite(source) or source <= 0:
             raise ValueError("Invalid native video duration")
@@ -431,7 +725,7 @@ def cinematic_camera_filter(entry, w, h, fps, dur):
     zoom = float(entry.get("camera_zoom", 1.12))
     if not math.isfinite(zoom) or not 1.0 <= zoom <= 1.5:
         raise ValueError("camera_zoom must be between 1.0 and 1.5")
-    frames = max(1, math.ceil(dur * fps) - 1)
+    frames = max(1, (entry["_approved_slot"]["frame_count"] if "_approved_slot" in entry else math.ceil(dur * fps)) - 1)
     p = f"(0.5-0.5*cos(PI*min(on/{frames},1)))"
     z = str(zoom)
     x, y = "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"
@@ -621,8 +915,9 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     if not all(math.isfinite(g) and 0 <= g <= 4 for g in (voice_gain, ambient_gain)):
         raise ValueError("Audio volume must be finite and between 0 and 4")
     dur, sync = scene_timing(entry, vid, voice, sentence_pad, fps)
-    dur = math.ceil(dur * fps - 1e-5) / fps
-    frame_count = round(dur * fps)
+    slot = entry.get("_approved_slot")
+    frame_count = slot["frame_count"] if slot is not None else math.ceil(dur * fps - 1e-5)
+    dur = frame_count / fps
     sample_count = round(frame_count * 48000 / fps)
     adaptive = entry.get("adaptive_audio", True)
     ducking = entry.get("audio_ducking", True)
@@ -695,7 +990,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
                 audio_qc["warnings"].append(label + ": potentially too quiet before ducking")
     hit = cache_get(key, expected)
     if hit:
-        audio_qc["mixed_segment_lufs"] = track_loudness(hit, dur)
+        audio_qc["mixed_segment_lufs"] = None if slot is not None else track_loudness(hit, dur)
         return hit, dur, sync["voice_start_sec"], audio_qc
     print(f"[ADAPTIVE AUDIO] Scene {idx}: voice={voice_gain:.3f} source={source_gain:.3f} ambient={ambient_gain:.3f} ducking={ducking}", flush=True)
     voice_start = sync["voice_start_sec"]
@@ -813,7 +1108,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
          "-c:v", "libx264", "-preset", preset, "-crf", str(crf)] + rate_args +
         ["-pix_fmt", "yuv420p", "-r", str(fps), "-g", str(fps * 2), "-keyint_min", str(fps * 2),
          "-c:a", "aac", "-b:a", f"{audio_bitrate}k", "-ar", "48000", "-ac", "2", "-frames:v", str(frame_count), "-t", f"{dur:.9f}",
-         "-movflags", "+faststart", str(out)])
+         "-movflags", "+faststart"] + (["-video_track_timescale", str(fps*1000)] if slot is not None else []) + [str(out)])
     wall = (time.monotonic() - t_seg) / 60.0
 
     final_out = out
@@ -836,7 +1131,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     print(f"[SEG {idx}] {dur:.1f}s контента за {wall:.1f} мин wall • {mb:.1f} MB "
           f"(speed {dur / 60.0 / max(wall, 0.01):.2f}x)", flush=True)
     cache_put(key, final_out)
-    audio_qc["mixed_segment_lufs"] = track_loudness(final_out, dur)
+    audio_qc["mixed_segment_lufs"] = None if slot is not None else track_loudness(final_out, dur)
     return final_out, dur, voice_start, audio_qc
 
 
@@ -927,8 +1222,24 @@ def main():
         or os.environ.get("GDRIVE_FOLDER_ID", "")
     ).strip()
 
+    if any("_approved_slot" in e or "_approved_asset_sha256" in e for e in entries):
+        raise ValueError("[APPROVED TIMELINE] reserved internal renderer field")
+    slots = read_approved_scene_boundaries(manifest, fps)
+    if slots is None and _record(manifest.get("production_notes")).get("master_wav"):
+        raise ValueError("[MASTER WAV] approved master requires the Studio boundary contract")
+    master = None
+    if slots is not None:
+        if manifest["production_notes"].get("production_ready") is not True:
+            raise ValueError("[P0-GUARD] protected production requires explicit production_ready=true")
+        if args.preview_only or (w, h) != (3840, 2160) or export.get("video_codec", "libx264") != "libx264":
+            raise ValueError("[APPROVED TIMELINE] accepted production requires UHD")
+        if manifest.get("overlays") or sentence_pad != 0 or lt_cfg.get("enabled") is not False or brand.get("enabled") is not False:
+            raise ValueError("[APPROVED TIMELINE] disable global overlays/branding and sentence padding")
+        entries = prepare_approved_motion(manifest, entries, slots)
     assets_dir = Path(args.assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
+    if slots is not None:
+        master = verify_approved_master(manifest, slots, assets_dir, folder_id)
     if any("hyperframes" in entry for entry in entries):
         from hyperframes_stage import prepare
         entries = prepare(entries, assets_dir, folder_id, fps, res_mode, resolve_asset, preflight=args.preflight)
@@ -963,6 +1274,13 @@ def main():
                                           incoming=entries[i-2] if i > 1 else None,
                                           outgoing=entry if i < len(entries) else None,
                                           audio_bitrate=audio_bitrate, sentence_pad=sentence_pad)
+            if slots is not None:
+                slot = slots[i-1]
+                info = probe(seg_path)
+                if (info["video_frames"] != slot["frame_count"]
+                        or info["video_duration_exact"] != str(Fraction(slot["frame_count"], fps))
+                        or info["video_start_pts"] != 0):
+                    raise ValueError(f"[APPROVED TIMELINE] {slot['scene_id']}: exact segment frame validation failed")
             audio_scene_qc.append(scene_audio_qc)
             actual_timings.append({
                 "scene_index": i,
@@ -971,6 +1289,13 @@ def main():
                 "scene_end": round(cursor + dur, 3),
                 "duration": round(dur, 3),
             })
+            if slots is not None:
+                slot = slots[i-1]
+                actual_timings[-1].update(slot,
+                    scene_start=slot["frame_start"]/fps,
+                    scene_end=slot["frame_end_exclusive"]/fps,
+                    duration=slot["frame_count"]/fps,
+                    voice_start=slot["spoken_start_sample"]/slot["sample_rate"])
             cursor += dur
             content_done += dur
             segments.append(seg_path)
@@ -1000,15 +1325,19 @@ def main():
             json.dumps(actual_timings, ensure_ascii=False, indent=2), encoding="utf-8")
 
         concat_list = tmp_dir / "concat.txt"
-        concat_list.write_text(
-            "".join(f"file '{p.resolve().as_posix()}'{NL}duration {round(t['duration'] * fps) / fps:.9f}{NL}"
-                    for p, t in zip(segments, actual_timings)), encoding="utf-8")
-        total_frames = sum(round(t["duration"] * fps) for t in actual_timings)
+        if slots is None:
+            concat_list.write_text(
+                "".join(f"file '{p.resolve().as_posix()}'{NL}duration {round(t['duration'] * fps) / fps:.9f}{NL}"
+                        for p, t in zip(segments, actual_timings)), encoding="utf-8")
+        else:
+            concat_list.write_text(approved_concat_text(segments, actual_timings, fps), encoding="utf-8")
+        total_frames = (slots[-1]["frame_end_exclusive"] if slots is not None
+                        else sum(round(t["duration"] * fps) for t in actual_timings))
         total = total_frames / fps
         final_samples = round(total_frames * 48000 / fps)
         exact_tail = f",aresample=48000,apad,atrim=end_sample={final_samples},asetpts=N/SR/TB"
 
-        measured = measure_loudness(concat_list)
+        measured = None if master is not None else measure_loudness(concat_list)
         ln = "loudnorm=I=-14:TP=-1.5:LRA=11"
         if measured:
             ln += (f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
@@ -1020,9 +1349,14 @@ def main():
                      "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-c:a", "aac", "-b:a", f"{audio_bitrate}k",
                      "-ar", "48000", "-ac", "2", "-af", ln + exact_tail, "-movflags", "+faststart", str(final_out)]
         loudnorm_mode = "two-pass" if measured else "single-pass"
+        if master is not None:
+            loudnorm_mode = "approved_master_no_processing"
+            final_cmd = approved_master_command(concat_list, master, final_out, audio_bitrate, slots[-1]["sample_rate"], fps)
         try:
             run(final_cmd)
         except subprocess.CalledProcessError:
+            if master is not None:
+                raise
             loudnorm_mode = "single-pass"
             print("[WARN] Двухпроходный loudnorm отклонён FFmpeg — повторяю финал в однопроходном режиме.",
                   flush=True)
@@ -1032,6 +1366,9 @@ def main():
                  "-movflags", "+faststart", str(final_out)])
 
         final_info = probe(final_out)
+        if slots is not None:
+            validate_approved_output(final_info, slots, fps)
+            validate_approved_video_pts(final_out, slots[-1]["frame_end_exclusive"], fps)
         av_delta = (final_info["audio_duration"] - final_info["video_duration"]
                     if final_info["audio_duration"] is not None else None)
         if (av_delta is None or abs(av_delta) > 1 / fps or
@@ -1069,7 +1406,7 @@ def main():
                 f"- **Resolution:** `{w}x{h} @ {fps}fps`",
                 f"- **Bitrate cap:** `{cap_label}`",
                 f"- **Scenes:** `{len(segments)}`",
-                f"- **Loudness target:** `-14 LUFS / -1.5 dBTP`", "",
+                (f"- **Audio:** approved master, no normalization" if master is not None else f"- **Loudness target:** `-14 LUFS / -1.5 dBTP`"), "",
                 "## Chapters", "", *chapters, ""]
         (out_dir / "RELEASE_CARD.md").write_text(NL.join(card), encoding="utf-8")
 
@@ -1111,6 +1448,11 @@ def main():
               "bitrate_cap_mbps": maxrate_mbps,
               "loudnorm_mode": loudnorm_mode,
               "encode_speed_x": round((content_done / 60.0) / max((time.monotonic() - t0) / 60.0, 0.01), 3)}
+        if slots is not None:
+            qc.update(master_sample_rate=slots[-1]["sample_rate"], master_samples=slots[-1]["end_sample"],
+                      master_sha256=manifest["production_notes"]["master_wav"]["sha256"],
+                      actual_audio_samples=final_info["audio_samples"], target_lufs=None, target_true_peak_dbtp=None,
+                      audio_qc_note="Continuous original master; AAC delivery encoding only; no audio filters or scene mixing.")
         Path("qc_report.json").write_text(json.dumps(qc, ensure_ascii=False, indent=2), encoding="utf-8")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)  # seg_cache/ НЕ удаляем — это резюм
