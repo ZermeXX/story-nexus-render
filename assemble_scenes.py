@@ -476,15 +476,28 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             left,_,width,_=paste(source,(185,300,3470,1560))
             def centered(text,cx,cy,size,limit):
                 font=ImageFont.truetype(str(font_path),size)
+                if cfg["symbol_pairs"]:
+                    _,top,_,bottom=d.textbbox((0,0),text,font=font,anchor="mm")
+                    cy-=round((top+bottom)/2)
                 bounds=d.textbbox((cx,cy),text,font=font,anchor="mm")
                 if (bounds[0]<cx-limit or bounds[2]>cx+limit or
                         bounds[1]<cy-55 or bounds[3]>cy+55):
                     raise ValueError("panel caption exceeds safe area")
                 d.text((cx,cy),text,font=font,anchor="mm",fill=gold)
             centered(cfg["heading"],1920,200,66,1350)
-            for text,(x,_,right,_) in zip(cfg["captions"],cfg["boxes"]):
-                cx=left+round(width*(x+right)/(2*source.width))
-                centered(text,cx,1925,56,430)
+            if cfg["symbol_pairs"]:
+                # Both labels describe the complete diagram, not individual rows.
+                centered(cfg["captions"][0],1920,1894,54,1350)
+                centered(cfg["captions"][1],1920,1962,50,1350)
+            else:
+                for text,(x,_,right,_) in zip(cfg["captions"],cfg["boxes"]):
+                    cx=left+round(width*(x+right)/(2*source.width))
+                    if cfg.get("compact"):
+                        first,second=text.split(" ",1)
+                        centered(first,cx,1894,50,265)
+                        centered(second,cx,1962,50,265)
+                    else:
+                        centered(text,cx,1925,56,430)
         else:
             paste(source,(185,300,3470,1705))
     elif job["kind"]=="framed_layers":
@@ -860,13 +873,20 @@ def approved_static_layers(manifest, ed, slot, row, job):
         external=spec.get("embedded_brand") is False
         checklist=spec.get("layout")=="checklist"
         pairs=spec.get("layout")=="symbol_pairs"
-        captioned=spec.get("layout")=="captioned_panels"
+        compact=spec.get("layout")=="compact_panels"
+        captioned=(compact or spec.get("layout")=="captioned_panels"
+                   or (pairs and "captions" in spec))
         if captioned:
             texts=spec.get("captions")
             heading=spec.get("heading")
-            if (not external or size!=[2752,1536] or not isinstance(texts,list) or len(texts)!=3
-                    or boxes!=[[x,178,x+700,1218] for x in (150,1026,1902)]
+            if compact:
+                if size!=[2688,1512] or boxes!=[[616,454,966,1058],[1168,454,1519,1058],[1721,454,2072,1058]]:
+                    raise ValueError("invalid compact panel geometry")
+            elif not pairs and (size!=[2752,1536] or boxes!=[[x,178,x+700,1218] for x in (150,1026,1902)]):
+                raise ValueError("invalid captioned panel geometry")
+            if (not external or not isinstance(texts,list) or len(texts)!=(2 if pairs else 3)
                     or any(not isinstance(t,str) or not t.strip() or "\n" in t for t in texts+[heading])
+                    or (compact and any(len(t.split(" "))!=2 for t in texts))
                     or "; ".join(texts+[heading])+"." not in job.get("individual_instruction","")):
                 raise ValueError("unverified panel layout or captions")
         elif "captions" in spec or "heading" in spec:
@@ -908,7 +928,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
             config["symbol_pairs"]=pairs
             brand=native_brand_bindings(manifest)
             if captioned:
-                config.update(captions=texts,heading=heading)
+                config.update(captions=texts,heading=heading,compact=compact)
             else:
                 brand.pop("Raleway_700Bold.ttf")
             return {"kind":"panel_focus","config":config,"brand":brand}
