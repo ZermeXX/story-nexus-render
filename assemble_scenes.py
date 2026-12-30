@@ -255,6 +255,11 @@ def approved_native_recipe(manifest, ed, slot, entry):
     if kind == "evidence":
         from hyperframes.evidence import read_evidence
         read_evidence(cfg,slot["frame_count"])
+    elif kind == "map":
+        from hyperframes.geo_map import read_map
+        read_map(cfg,slot["frame_count"])
+        if _record(ed.get("programmatic_instruction")).get("clean_unframed_base") is not True:
+            raise ValueError("map requires verified unframed source")
     elif kind == "infographic":
         from hyperframes.infographic import read_infographic
         read_infographic(cfg,slot["frame_count"])
@@ -274,6 +279,11 @@ def approved_native_recipe(manifest, ed, slot, entry):
                 or not original.get("source_url") or original.get("sha256") != source["sha256"]
                 or not ed.get("original_candidate") or original.get("id") != ed.get("original_candidate")):
             raise ValueError("archival source rights, provenance or candidate identity not confirmed")
+    return {"kind":kind,"config":cfg,"brand":native_brand_bindings(manifest)}
+
+
+def native_brand_bindings(manifest):
+    notes=manifest["production_notes"]
     brand = _record(notes.get("brand"))
     invariants = _record(_record(notes.get("invariants")).get("brand"))
     if brand.get("background") != "#222222" or brand.get("graphics") != "#CAA65C" or brand.get("font") != "Raleway 700":
@@ -288,13 +298,23 @@ def approved_native_recipe(manifest, ed, slot, entry):
                 or b["sha256"] != invariants.get(key)):
             raise ValueError("missing verified original Brand Kit asset: "+name)
         bindings[name]=b
-    return {"kind":kind,"config":cfg,"brand":bindings}
+    return bindings
 
 
 def native_recipe_assets(job, source, assets_dir, folder_id):
     from PIL import Image, ImageFont
     from hyperframes.evidence import load_source
     cfg=job["config"]
+    if job["kind"]=="parallax":
+        from hyperframes.motion import load_layer
+        paths={}
+        for i,(name,layer) in enumerate(zip(job["paths"],cfg["layers"])):
+            p=resolve_asset(name,assets_dir,folder_id)
+            if p is None or (i==0 and p.resolve()!=Path(source).resolve()):
+                raise ValueError("parallax layer missing or base mismatch")
+            load_layer(p,layer,i).close()
+            paths[name]=p
+        return paths
     load_source(source,cfg["source"]).close()
     paths={}
     for name,b in job["brand"].items():
@@ -312,11 +332,46 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
         if im.format!="PNG" or im.mode!="RGBA":
             raise ValueError("original transparent logo required")
     ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
+    for layer in cfg.get("layers",[]):
+        p=resolve_asset(layer["path"],assets_dir,folder_id)
+        if p is None or file_fingerprint(p)["sha256"] != layer["sha256"]:
+            raise ValueError("original PNG layer missing or hash mismatch")
+        with Image.open(p) as im:
+            if im.format!="PNG" or im.mode!="RGBA" or im.size!=(3840,2160):
+                raise ValueError("original UHD transparent PNG layer required")
+            alpha=im.getchannel("A")
+            if alpha.getextrema()[0] != 0 or alpha.getbbox() is None:
+                raise ValueError("PNG layer must contain nonempty transparent graphics")
+            x,y,x2,y2=alpha.getbbox()
+            if x<185 or y<300 or x2>3655 or y2>2005:
+                raise ValueError("PNG layer overlaps fixed brand safe area")
+        paths[layer["path"]]=p
+    if cfg.get("subscribe"):
+        sub=cfg["subscribe"]; binding=sub["binding"]
+        p=resolve_asset(binding["path"],assets_dir,folder_id)
+        if p is None or file_fingerprint(p)["sha256"]!=binding["sha256"]:
+            raise ValueError("original Golden Subscribe MOV missing or SHA-256 mismatch")
+        meta=json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
+            "-show_streams","-of","json",str(p)]))["streams"][0]
+        pix=meta.get("pix_fmt","")
+        if (Fraction(meta["avg_frame_rate"])!=30 or not pix.startswith(("yuva","rgba","argb","bgra","abgr","gbrap"))
+                or int(meta.get("nb_frames",0))<sub["source_start_frame"]+sub["frame_count"]):
+            raise ValueError("Golden Subscribe needs verified native 30 FPS alpha frames; no implicit retiming")
+        paths[binding["path"]]=p
     return paths
 
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
+    if job["kind"] in ("map","parallax"):
+        return list(range(frames))
+    if job["kind"]=="framed_layers":
+        results=[tuple(i for i,x in enumerate(job["config"]["layers"]) if x["start"]<=n<x["end"]) for n in range(frames)]
+        sub=job["config"].get("subscribe")
+        if sub:
+            return [(state,n-sub["start_frame"] if sub["start_frame"]<=n<sub["start_frame"]+sub["frame_count"] else -1)
+                    for n,state in enumerate(results)]
+        return results
     items=job["config"]["items"]
     if job["kind"]=="evidence":
         states=[]
@@ -328,7 +383,7 @@ def native_states(job, frames):
     return [tuple(i for i,item in enumerate(items) if item["frame"]<=n) for n in range(frames)]
 
 
-def native_recipe_frame(job, source, frame, logo, font_path, state):
+def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     """Non-generative, fixed UHD brand layer; source pixels only for Evidence.
     Timeline text is exactly recipe data. Old working raster is not overlaid."""
     from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -366,8 +421,57 @@ def native_recipe_frame(job, source, frame, logo, font_path, state):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
-    paste(logo,(185,115,170,170))
-    if job["kind"]=="evidence":
+    if job["kind"]=="framed_layers":
+        paste(source,(185,300,3470,1705))
+        sub=cfg.get("subscribe")
+        if sub:
+            state,mov_index=state
+        for i in state:
+            with Image.open(paths[cfg["layers"][i]["path"]]) as layer:
+                canvas.alpha_composite(layer)
+        if sub and mov_index>=0:
+            with Image.open(paths["subscribe_frames"]/f"frame_{mov_index:06d}.png") as overlay:
+                paste(overlay.convert("RGBA"),tuple(sub["box"]))
+    elif job["kind"]=="map":
+        left,top,w,h=paste(source,(205,335,3430,1500))
+        def xy(p):
+            return (left+p[0]*w,top+p[1]*h)
+        def route_segment(a,b,limit,dashed,offset):
+            length=math.dist(a,b)
+            if length<=0 or limit<=0:return
+            end=min(length,limit)
+            if not dashed:
+                d.line((a,(a[0]+(b[0]-a[0])*end/length,a[1]+(b[1]-a[1])*end/length)),fill=gold,width=7)
+                return
+            x=0
+            while x<end:
+                phase=(offset+x)%36
+                step=min(end-x,(22-phase) if phase<22 else (36-phase))
+                if phase<22:
+                    def at(t):return (a[0]+(b[0]-a[0])*t/length,a[1]+(b[1]-a[1])*t/length)
+                    d.line((at(x),at(x+step)),fill=gold,width=7)
+                x+=step
+        for r in cfg["routes"]:
+            if state<r["start"]:continue
+            pts=[xy(p) for p in r["points"]]
+            lengths=[math.dist(a,b) for a,b in zip(pts,pts[1:])]
+            remaining=sum(lengths)*min(1,(state-r["start"])/(r["end"]-r["start"]-1))
+            offset=0
+            for a,b,length in zip(pts,pts[1:],lengths):
+                route_segment(a,b,remaining,r["status"]=="hypothesis",offset)
+                remaining-=length;offset+=length
+                if remaining<=0:break
+        for marker in cfg["markers"]:
+            if state<marker["frame"]:continue
+            x,y=xy(marker["point"])
+            if marker["status"]=="documented":
+                d.ellipse((x-14,y-14,x+14,y+14),fill=gold,outline="#222222",width=3)
+            else:
+                d.polygon([(x,y-17),(x+17,y),(x,y+17),(x-17,y)],fill=gold)
+            label(marker["label"],max(205,min(3110,x+24)),max(335,min(1770,y-60)),500,100,46,gold)
+        label("Documented — solid / circle",205,1870,1700,90,50,gold)
+        label("Hypothesis — dashed / diamond",1930,1870,1700,90,50,gold)
+    elif job["kind"]=="evidence":
         label("ARCHIVAL IMAGE",2770,135,885,100,62,gold)
         lx,ly,lw,lh=paste(source,(205,340,1710,1500))
         i,phase=state
@@ -391,6 +495,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state):
             label(item["date"],245,y-40,770,175,68,gold)
             label(item["label"],1200,y-48,1770,215,66)
             label(item["status"].capitalize(),3030,y-40,570,175,48,gold)
+    paste(logo,(185,115,170,170))
     canvas.alpha_composite(frame)
     return canvas.convert("RGB")
 
@@ -407,15 +512,266 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
     work.mkdir(parents=True,exist_ok=False)
     states=native_states(job,entry["_approved_slot"]["frame_count"])
     saved={}
+    sub=job["config"].get("subscribe")
+    if sub:
+        directory=work/"subscribe";directory.mkdir()
+        a=sub["source_start_frame"];end=a+sub["frame_count"]
+        subprocess.run(["ffmpeg","-v","error","-i",str(paths[sub["binding"]["path"]]),"-map","0:v:0",
+            "-vf",f"trim=start_frame={a}:end_frame={end},setpts=PTS-STARTPTS,format=rgba",
+            "-an","-fps_mode","passthrough","-start_number","0",str(directory/"frame_%06d.png")],check=True)
+        if len(list(directory.glob("frame_*.png")))!=sub["frame_count"]:
+            raise ValueError("Golden Subscribe decoded frame count mismatch")
+        paths["subscribe_frames"]=directory
+    if job["kind"]=="parallax":
+        from hyperframes.motion import load_layer
+        images=[]
+        try:
+            for i,(name,layer) in enumerate(zip(job["paths"],job["config"]["layers"])):
+                images.append(load_layer(paths[name],layer,i))
+            for n in states:
+                with native_parallax_frame(images,job["config"],n) as im:
+                    im.save(work/f"frame_{n:06d}.png",format="PNG",compress_level=1)
+        finally:
+            for im in images: im.close()
+        return work/"frame_%06d.png"
     with load_source(source,job["config"]["source"]) as im, Image.open(paths["Histoviva_Master_Frame.png"]) as frame, Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as logo:
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
             if state in saved:
                 os.link(saved[state],dst)
             else:
-                native_recipe_frame(job,im,frame,logo,paths["Raleway_700Bold.ttf"],state).save(dst,format="PNG",compress_level=1)
+                native_recipe_frame(job,im,frame,logo,paths["Raleway_700Bold.ttf"],state,paths).save(dst,format="PNG",compress_level=1)
                 saved[state]=dst
     return work/"frame_%06d.png"
+
+
+PROGRAMMATIC_POLICY = "static_sources_v1"
+
+
+def planned_static_drift(slots, fps=30):
+    """Planned frame-clock drift only; never evidence of a rendered film."""
+    if not slots or fps != 30:
+        raise ValueError("static drift requires approved 30 FPS slots")
+    video = Fraction(slots[-1]["frame_end_exclusive"], fps)
+    audio = Fraction(slots[-1]["end_sample"], slots[-1]["sample_rate"])
+    delta = abs(video - audio)
+    return {"video_duration_sec": float(video), "audio_duration_sec": float(audio),
+            "diff_sec": float(delta), "within_tolerance": delta <= Fraction(1, 2*fps)}
+
+
+def verify_planned_static_drift(manifest, slots):
+    if "drift_guard" not in manifest:
+        return
+    expected = planned_static_drift(slots)
+    actual = _record(manifest["drift_guard"])
+    if (actual.get("basis") != "planned_approved_frame_clock_not_rendered"
+            or actual.get("within_tolerance") is not expected["within_tolerance"]
+            or any(type(actual.get(k)) not in (int, float)
+                   or not math.isclose(actual[k], expected[k], rel_tol=0, abs_tol=1e-9)
+                   for k in ("video_duration_sec", "audio_duration_sec", "diff_sec"))):
+        raise ValueError("static drift_guard conflicts with approved frame clock; do not retime source")
+
+
+def programmatic_plan(manifest, entries, slots, *, report_only=False):
+    """Voynich opt-in, fail closed. Historical receipts are never executable assets.
+    Report mode validates every slot without opening media or enabling production.
+    """
+    notes = manifest["production_notes"]
+    policy = _record(notes.get("programmatic_policy"))
+    registry = notes["editorial_by_scene"]
+    if (policy.get("mode") != PROGRAMMATIC_POLICY or policy.get("hyperframes") != "BLOCKED"
+            or policy.get("fps") != 30 or policy.get("resolution") != [3840, 2160]
+            or policy.get("cpu_only") is not True or policy.get("free_only") is not True):
+        raise ValueError("invalid static-only policy")
+    brand = _record(notes.get("brand"))
+    original_mov = _record(_record(brand.get("files")).get("Histoviva_Golden_Subscribe_4K.mov"))
+    if (policy.get("branding_video_exception") != original_mov
+            or Path(str(original_mov.get("path", ""))).name != "Histoviva_Golden_Subscribe_4K.mov"
+            or not re.fullmatch(r"[0-9a-f]{64}", str(original_mov.get("sha256", "")))):
+        raise ValueError("original Golden Subscribe exception required")
+    if len(entries) != len(slots):
+        raise ValueError("static-only slot count mismatch")
+    verify_planned_static_drift(manifest, slots)
+    planned, report = [], {}
+    for row, slot in zip(entries, slots):
+        sid = slot["scene_id"]
+        ed = registry[sid]
+        job = _record(ed.get("programmatic_instruction"))
+        reason = []
+        selected = _entry_asset(row)
+        source = _record(job.get("source"))
+        # Reject every alternate input alias, even if file_name has precedence.
+        if (not isinstance(selected, str) or Path(selected).suffix.lower() not in (".jpg", ".jpeg", ".png")
+                or any(x and x != selected for x in (row.get("video_file"),
+                    _record(row.get("assets")).get("video_file"), _record(row.get("assets")).get("image_reference")))
+                or "hyperframes" in row or any(k.startswith("_approved_") for k in row)
+                or row.get("cta_config")):
+            reason.append("only the selected static JPG/PNG is allowed; no video aliases, runtime or synthetic CTA")
+        if (job.get("scene_id") != sid or source.get("path") != selected
+                or any(job.get(k) != slot[k] for k in ("start_sample", "end_sample", "frame_count"))
+                or job.get("frame_required") is not ed.get("frame_required")
+                or row.get("scene_id") != sid):
+            reason.append("instruction identity, source, frame or boundary mismatch")
+        if (row.get("source_audio_enabled") is not False or row.get("brand_identity_visible") is not False
+                or any(row.get(k) or _record(row.get("assets")).get(k) for k in
+                       ("voiceover_file", "audio_file", "ambient_audio"))
+                or any(row.get(k) for k in ("text_overlay", "lower_third", "location", "date_era"))):
+            reason.append("continuous master and scene-local composition only")
+        if job.get("status") != "approved":
+            blockers=job.get("blockers")
+            reason.extend(blockers if isinstance(blockers,list) and blockers and all(isinstance(b,str) for b in blockers)
+                          else ["individual programmatic instructions not approved"])
+        elif job.get("blockers"):
+            reason.append("approved instruction still declares unresolved blockers")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(source.get("sha256", ""))) or source.get("release_allowed") is not True:
+            reason.append("static source identity/release not verified")
+        if _record(ed.get("register")).get("archive_release_status") == "REQUIRES_ITEM_PROVENANCE_AND_RIGHTS_BEFORE_FINAL_RELEASE":
+            reason.append("archive provenance and rights pending")
+        compiled = dict(row, _approved_slot=slot, video_duration_mode="freeze")
+        op = job.get("operation")
+        if op == "cinematic_camera":
+            if ed.get("frame_required") is not False or ed.get("cinematic_without_logo") is not True:
+                reason.append("cinematic source must be explicitly unframed")
+            if (row.get("camera_movement") != job.get("camera_movement")
+                    or row.get("camera_zoom") != job.get("camera_zoom")
+                    or row.get("transition") not in ("cut", "none", "hard_cut")):
+                reason.append("camera or transition does not match approved instruction")
+            try:
+                if "camera_zoom" not in row:
+                    raise ValueError("explicit camera zoom required")
+                cinematic_camera_filter(compiled,3840,2160,30,slot["frame_count"]/30)
+            except (ValueError,TypeError) as exc:
+                reason.append(str(exc))
+            compiled["camera_policy"] = "cinematic"
+        elif op in ("evidence", "infographic", "map"):
+            try:
+                if op != _record(ed.get("motion")).get("mode"):
+                    raise ValueError("operation differs from registered recipe")
+                compiled["_approved_native_recipe"] = approved_native_recipe(manifest, ed, slot, row)
+                compiled["camera_policy"] = "native"
+            except (ValueError,TypeError,KeyError) as exc:
+                reason.append(str(exc))
+        elif op == "parallax":
+            try:
+                compiled["_approved_native_recipe"] = approved_parallax(ed,slot,row,job)
+                compiled["camera_policy"] = "native"
+            except (ValueError,TypeError,KeyError) as exc:
+                reason.append(str(exc))
+        elif op in ("framed_layers","branding"):
+            try:
+                recipe=approved_static_layers(manifest, ed, slot, row, job)
+                if op=="branding":
+                    recipe["config"]["subscribe"]=approved_subscribe(brand,slot,job)
+                compiled["_approved_native_recipe"] = recipe
+                compiled["camera_policy"] = "native"
+            except (ValueError,TypeError,KeyError) as exc:
+                reason.append(str(exc))
+        else:
+            reason.append("individual executable recipe missing or unsupported: " + str(op))
+        if sid == brand.get("subscribe_scene"):
+            if op!="branding" or "subscribe" not in _record(_record(compiled.get("_approved_native_recipe")).get("config")):
+                reason.append("Golden Subscribe timing/composition unresolved; original MOV remains reserved")
+        elif op=="branding":
+            reason.append("Golden Subscribe is reserved for its original designated scene")
+        if reason:
+            report[sid] = list(dict.fromkeys(reason))
+        compiled["_approved_static_source"] = source
+        planned.append(compiled)
+    if report_only:
+        return report
+    if notes.get("production_ready") is not True:
+        raise ValueError("[STATIC SOURCES] production_ready=false")
+    if report:
+        raise ValueError("[STATIC SOURCES] Unsupported or unapproved instructions:\n" +
+                         "\n".join(f"{sid}: {'; '.join(r)}" for sid,r in report.items()))
+    return planned
+
+
+def approved_parallax(ed, slot, row, job):
+    from hyperframes.motion import read_motion
+    if (ed.get("frame_required") is not False or ed.get("cinematic_without_logo") is not True
+            or row.get("camera_movement") not in ("static","none")
+            or row.get("transition") not in ("cut","none","hard_cut")):
+        raise ValueError("parallax requires unframed composition with explicit independent layers")
+    cfg=read_motion(job.get("parallax"),slot["frame_count"])
+    paths=job.get("layer_paths")
+    if (not isinstance(paths,list) or len(paths)!=len(cfg["layers"])
+            or paths[0]!=job["source"]["path"]
+            or any(not isinstance(p,str) or Path(p).name!=x["file_name"] for p,x in zip(paths,cfg["layers"]))):
+        raise ValueError("parallax paths must bind exact approved static layers")
+    if cfg["layers"][0]["sha256"]!=job["source"]["sha256"]:
+        raise ValueError("parallax base hash differs from approved source")
+    return {"kind":"parallax","config":cfg,"paths":paths}
+
+
+def native_parallax_frame(images, config, n):
+    from PIL import Image
+    canvas=Image.new("RGBA",(3840,2160),"#222222")
+    for im,layer in zip(images,config["layers"]):
+        keys=layer["keyframes"]
+        a,b=next(((a,b) for a,b in zip(keys,keys[1:]) if a[0]<=n<=b[0]))
+        t=(1-math.cos(math.pi*(n-a[0])/(b[0]-a[0])))/2
+        x,y,z,opacity=(a[i]+(b[i]-a[i])*t for i in range(1,5))
+        w,h=round(3840*z),round(2160*z)
+        # Resample only existing source pixels; full foreground alpha retained.
+        raster=im.resize((w,h),Image.Resampling.LANCZOS)
+        if opacity<1:
+            raster.putalpha(raster.getchannel("A").point(lambda v:round(v*opacity)))
+        canvas.alpha_composite(raster,(round((3840-w)/2+x*3840),round((2160-h)/2+y*2160)))
+    return canvas.convert("RGB")
+
+
+def approved_subscribe(brand,slot,job):
+    """Explicit approved excerpt of the original alpha MOV; never retime the scene."""
+    if slot["scene_id"]!=brand.get("subscribe_scene"):
+        raise ValueError("Golden Subscribe is reserved for its original designated scene")
+    binding=_record(_record(brand.get("files")).get("Histoviva_Golden_Subscribe_4K.mov"))
+    cfg=job.get("subscribe")
+    if (not isinstance(cfg,dict) or set(cfg)!={"source_start_frame","start_frame","frame_count","box"}
+            or brand.get("subscribe_timing_unresolved") is not False):
+        raise ValueError("Golden Subscribe explicit trim, timing and placement approval required")
+    a,b,n=(cfg[k] for k in ("source_start_frame","start_frame","frame_count"))
+    box=cfg["box"]
+    if (any(type(v) is not int for v in (a,b,n)) or not 0<=a or not 0<=b or n<=0
+            or b+n>slot["frame_count"] or a+n>brand.get("subscribe_source_seconds",0)*30
+            or not isinstance(box,list) or len(box)!=4 or any(type(v) is not int for v in box)):
+        raise ValueError("Golden Subscribe window conflicts with exact slot")
+    x,y,w,h=box
+    if x<185 or y<300 or w<=0 or h<=0 or x+w>3655 or y+h>2005:
+        raise ValueError("Golden Subscribe placement overlaps fixed branding")
+    return {**cfg,"binding":binding}
+
+
+def approved_static_layers(manifest, ed, slot, row, job):
+    """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
+    if ed.get("frame_required") is not True or job.get("clean_unframed_base") is not True:
+        raise ValueError("clean unframed base required; never overlay onto a baked frame")
+    if row.get("camera_movement") not in ("static", "none") or row.get("transition") not in ("cut","none","hard_cut"):
+        raise ValueError("fixed brand cannot be transformed")
+    layers = job.get("layers")
+    if not isinstance(layers,list) or len(layers)>32:
+        raise ValueError("explicit PNG layer list required")
+    seen=set()
+    for x in layers:
+        if not isinstance(x,dict) or set(x)!={"path","sha256","start","end"}:
+            raise ValueError("invalid original PNG layer")
+        if (not isinstance(x["path"],str) or Path(x["path"]).suffix.lower()!=".png"
+                or Path(x["path"]).name in ("Histoviva_Master_Frame.png","Histoviva_Logo_01_Dark_Gold_Transparent.png")
+                or x["path"] in seen or not re.fullmatch(r"[0-9a-f]{64}",str(x["sha256"]))
+                or type(x["start"]) is not int or type(x["end"]) is not int
+                or not 0<=x["start"]<x["end"]<=slot["frame_count"]):
+            raise ValueError("invalid PNG layer identity or interval")
+        seen.add(x["path"])
+    source={"file_name":Path(job["source"]["path"]).name,"sha256":job["source"]["sha256"]}
+    return {"kind":"framed_layers","config":{"source":source,"layers":layers},
+            "brand":native_brand_bindings(manifest)}
+
+
+def verify_static_source(entry, path):
+    from hyperframes.evidence import load_source
+    binding=entry.get("_approved_static_source")
+    if binding:
+        load_source(path,{"file_name":Path(binding["path"]).name,"sha256":binding["sha256"]}).close()
 
 
 def prepare_approved_motion(manifest, entries, slots):
@@ -423,6 +779,10 @@ def prepare_approved_motion(manifest, entries, slots):
     A physical receipt binds an already composed clip; working JPGs are not final layouts.
     Return reasons per scene rather than approximating unsupported editorial instructions.
     """
+    notes=manifest["production_notes"]
+    if "programmatic_policy" in notes or any("programmatic_instruction" in _record(e)
+            for e in _record(notes.get("editorial_by_scene")).values()):
+        return programmatic_plan(manifest, entries, slots)
     editorial = manifest["production_notes"]["editorial_by_scene"]
     errors, planned = [], []
     for entry, slot in zip(entries, slots):
@@ -433,7 +793,7 @@ def prepare_approved_motion(manifest, entries, slots):
         mode, status = motion.get("mode"), motion.get("status")
         a = _record(entry.get("assets"))
         reasons = []
-        if any(k in entry for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe")):
+        if any(k in entry for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe","_approved_static_source")):
             reasons.append("reserved internal renderer field")
         if "hyperframes" in entry:
             reasons.append("HyperFrames BLOCKED")
@@ -742,6 +1102,7 @@ def verify_assets(entries, assets_dir, folder_id, lt_cfg, sentence_pad, strict=F
         sync = {}
         if video:
             try:
+                verify_static_source(e,Path(video["path"]))
                 fingerprint = file_fingerprint(video["path"])["sha256"]
                 if fingerprint in seen_video and e.get("allow_video_reuse") is not True and "_approved_native_recipe" not in e:
                     errors.append(f"Scene {i}: duplicate video content from scene {seen_video[fingerprint]}")
@@ -1182,6 +1543,9 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
             print("[BRANDING WARN] emblem missing; rendering text panel only", flush=True)
         lt_cfg["emblem_path"] = str(emblem) if emblem else ""
 
+    verify_static_source(entry,vid)
+    if "_approved_native_recipe" in entry and "_approved_static_source" in entry:
+        native_recipe_assets(entry["_approved_native_recipe"],vid,assets_dir,folder_id)
     key = seg_cache_key(entry, vid, voice, ambient, w, h, fps, preset, crf, lt_on, dur, maxrate_mbps, lt_cfg, bufsize_mbps)
     cta = entry.get("cta_config") or {}
     cta_on = cta.get("enabled") is True and cta.get("style") == "subscribe_bell"
@@ -1407,6 +1771,7 @@ def main():
     ap.add_argument("manifest", nargs="?", default="manifest.json")
     ap.add_argument("--assets-dir", default="assets")
     ap.add_argument("--preflight", action="store_true")
+    ap.add_argument("--programmatic-check", action="store_true", help="Validate static-source plan metadata only; never render or open assets")
     ap.add_argument("--preview-only", action="store_true", help="Render full timeline directly at 720p")
     args = ap.parse_args()
 
@@ -1414,6 +1779,14 @@ def main():
     if not path.is_file():
         path = Path("current_manifest.json")
     manifest = normalize(scrub(json.loads(path.read_text(encoding="utf-8"))))
+    if args.programmatic_check:
+        slots=read_approved_scene_boundaries(manifest,30)
+        if slots is None:
+            raise ValueError("static-source plan requires approved boundaries")
+        report=programmatic_plan(manifest,manifest.get("timeline") or manifest.get("scenes"),slots,report_only=True)
+        print(json.dumps({"scenes":len(slots),"blocked":len(report),"reasons":report},ensure_ascii=False,indent=2))
+        if report: raise SystemExit(1)
+        return
     require_production_ready(manifest)
 
     entries = manifest.get("timeline") or manifest.get("scenes") or []
@@ -1458,9 +1831,11 @@ def main():
         or os.environ.get("GDRIVE_FOLDER_ID", "")
     ).strip()
 
-    if any(any(k in e for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe")) for e in entries):
+    if any(any(k in e for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe","_approved_static_source")) for e in entries):
         raise ValueError("[APPROVED TIMELINE] reserved internal renderer field")
     slots = read_approved_scene_boundaries(manifest, fps)
+    if "programmatic_policy" in _record(manifest.get("production_notes")) and (slots is None or fps != 30):
+        raise ValueError("static-only production requires approved UHD 30 FPS boundaries")
     if slots is None and _record(manifest.get("production_notes")).get("master_wav"):
         raise ValueError("[MASTER WAV] approved master requires the Studio boundary contract")
     master = None

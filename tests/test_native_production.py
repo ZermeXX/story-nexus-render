@@ -120,4 +120,122 @@ class NativeProductionTests(unittest.TestCase):
             (root/"Histoviva_Master_Frame.png").write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError,"SHA-256"):r.native_recipe_assets(job,source,root,"")
 
+class StaticSourceTests(unittest.TestCase):
+    def fixture(self):
+        m=manifest()
+        n=m["production_notes"]
+        mov={"path":"Brand/Histoviva_Golden_Subscribe_4K.mov","sha256":"a"*64}
+        n["brand"]={"files":{"Histoviva_Golden_Subscribe_4K.mov":mov},"subscribe_scene":"not-in-fixture"}
+        n["programmatic_policy"]={"mode":r.PROGRAMMATIC_POLICY,"hyperframes":"BLOCKED","fps":30,
+            "resolution":[3840,2160],"cpu_only":True,"free_only":True,"branding_video_exception":mov}
+        slots=r.read_approved_scene_boundaries(m,30)
+        for row,slot in zip(m["timeline"],slots):
+            sid=slot["scene_id"]
+            ed=n["editorial_by_scene"][sid]
+            ed["register"]["render_receipt"]={"mp4_sha256":"b"*64}
+            ed["programmatic_instruction"]={**{k:slot[k] for k in ("scene_id","start_sample","end_sample","frame_count")},
+                "source":{"path":row["file_name"],"sha256":"a"*64,"release_allowed":True},
+                "operation":"cinematic_camera","status":"approved","frame_required":False,
+                "camera_movement":row["camera_movement"],"camera_zoom":row["camera_zoom"],"blockers":[]}
+        return m,slots
+
+    def test_planned_drift_guard_is_not_physical_release(self):
+        m, slots = self.fixture()
+        original = copy.deepcopy(m)
+        guard = r.planned_static_drift(slots)
+        self.assertEqual(guard["video_duration_sec"], 45/30)
+        self.assertEqual(guard["audio_duration_sec"], 72123/48000)
+        self.assertTrue(guard["within_tolerance"])
+        self.assertEqual(m, original)
+        m["drift_guard"] = dict(guard, basis="planned_approved_frame_clock_not_rendered")
+        m["production_notes"]["production_ready"] = False
+        self.assertEqual(r.programmatic_plan(m,m["timeline"],slots,report_only=True),{})
+        m["drift_guard"]["video_duration_sec"] = 1755
+        with self.assertRaisesRegex(ValueError,"drift_guard conflicts"):
+            r.programmatic_plan(m,m["timeline"],slots,report_only=True)
+
+    def test_historical_mp4_receipt_never_executes(self):
+        m,slots=self.fixture()
+        rows=r.prepare_approved_motion(m,m["timeline"],slots)
+        self.assertEqual([x["file_name"] for x in rows],["S1.jpg","S2.jpg","S3.jpg"])
+        self.assertTrue(all("_approved_asset_sha256" not in x for x in rows))
+        m["timeline"][0]["assets"]={"video_file":"old.mp4"}
+        with self.assertRaisesRegex(ValueError,"only the selected static"):
+            r.prepare_approved_motion(m,m["timeline"],slots)
+        m["timeline"][0]["assets"]={}
+        m["timeline"][0]["file_name"]="Brand/Histoviva_Golden_Subscribe_4K.mov"
+        with self.assertRaisesRegex(ValueError,"only the selected static"):
+            r.prepare_approved_motion(m,m["timeline"],slots)
+
+    def test_metadata_check_does_not_release_production(self):
+        m,slots=self.fixture()
+        m["production_notes"]["production_ready"]=False
+        job=m["production_notes"]["editorial_by_scene"]["S1"]["programmatic_instruction"]
+        job.update(status="blocked",blockers=["missing original layers"])
+        report=r.programmatic_plan(m,m["timeline"],slots,report_only=True)
+        self.assertIn("missing original layers",report["S1"])
+        self.assertEqual(len(report),1)
+        with self.assertRaisesRegex(ValueError,"production_ready=false"):
+            r.prepare_approved_motion(m,m["timeline"],slots)
+        del m["production_notes"]["programmatic_policy"]
+        with self.assertRaisesRegex(ValueError,"invalid static-only policy"):
+            r.prepare_approved_motion(m,m["timeline"],slots)
+
+    def test_static_source_real_hash_and_frame_layer_intervals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            p=root/"source.jpg";Image.new("RGB",(32,18),"#222222").save(p)
+            sha=hashlib.sha256(p.read_bytes()).hexdigest()
+            entry={"_approved_static_source":{"path":p.name,"sha256":sha}}
+            r.verify_static_source(entry,p)
+            entry["_approved_static_source"]["sha256"]="0"*64
+            with self.assertRaisesRegex(ValueError,"SHA-256"):
+                r.verify_static_source(entry,p)
+            layer=root/"overlay.png"
+            with Image.new("RGBA",(3840,2160),(0,0,0,0)) as im:
+                im.paste((202,166,92,255),(500,500,900,900));im.save(layer)
+            job={"kind":"framed_layers","config":{"layers":[{"path":layer.name,"start":1,"end":3}]}}
+            states=r.native_states(job,4)
+            self.assertEqual(states,[(),(0,),(0,),()])
+            frame=Image.new("RGBA",(3840,2160),(0,0,0,0))
+            frame.putpixel((53,53),(202,166,92,255))
+            source=Image.new("RGBA",(32,18),"#222222");logo=Image.new("RGBA",(10,10),"#CAA65C")
+            font=ImageFont.truetype("DejaVuSans.ttf",40).path
+            with r.native_recipe_frame(job,source,frame,logo,font,states[0],{layer.name:layer}) as a, r.native_recipe_frame(job,source,frame,logo,font,states[1],{layer.name:layer}) as b:
+                self.assertEqual(a.getpixel((53,53)),b.getpixel((53,53)))
+                self.assertNotEqual(a.getpixel((600,600)),b.getpixel((600,600)))
+                self.assertEqual(b.size,(3840,2160))
+
+    def test_original_subscribe_requires_exact_window(self):
+        m,slots=self.fixture()
+        brand=m["production_notes"]["brand"];brand.update(subscribe_scene="S1",subscribe_source_seconds=5,subscribe_timing_unresolved=True)
+        job={"subscribe":{"source_start_frame":0,"start_frame":2,"frame_count":10,"box":[300,400,1000,400]}}
+        with self.assertRaisesRegex(ValueError,"approval required"):
+            r.approved_subscribe(brand,slots[0],job)
+        brand["subscribe_timing_unresolved"]=False
+        cfg=r.approved_subscribe(brand,slots[0],job)
+        self.assertEqual(cfg["binding"],brand["files"]["Histoviva_Golden_Subscribe_4K.mov"])
+        frames=r.native_states({"kind":"framed_layers","config":{"layers":[],"subscribe":cfg}},15)
+        self.assertEqual(frames[1],((),-1));self.assertEqual(frames[2],((),0));self.assertEqual(frames[11],((),9));self.assertEqual(frames[12],((),-1))
+        job["subscribe"]["frame_count"]=16
+        with self.assertRaisesRegex(ValueError,"exact slot"):
+            r.approved_subscribe(brand,slots[0],job)
+        with self.assertRaisesRegex(ValueError,"designated scene"):
+            r.approved_subscribe(brand,slots[1],job)
+
+    def test_parallax_and_map_native_frames(self):
+        bg=Image.new("RGBA",(32,18),"#222222")
+        fg=Image.new("RGBA",(32,18),(0,0,0,0));fg.paste((202,166,92,255),(12,5,20,13))
+        cfg={"layers":[{"keyframes":[[0,0,0,1,1],[2,0,0,1,1]]},
+                       {"keyframes":[[0,0,0,1,1],[2,.1,0,1,1]]}]}
+        with r.native_parallax_frame([bg,fg],cfg,0) as a,r.native_parallax_frame([bg,fg],cfg,2) as b:
+            self.assertEqual(a.size,(3840,2160));self.assertNotEqual(a.tobytes(),b.tobytes())
+        job={"kind":"map","config":{"markers":[{"point":[.3,.3],"frame":1,"label":"Prague","status":"documented"}],
+            "routes":[{"points":[[.3,.3],[.7,.7]],"start":0,"end":3,"status":"hypothesis"}]}}
+        frame=Image.new("RGBA",(3840,2160),(0,0,0,0));frame.putpixel((53,53),(202,166,92,255))
+        logo=Image.new("RGBA",(10,10),"#CAA65C"); font=ImageFont.truetype("DejaVuSans.ttf",40).path
+        with r.native_recipe_frame(job,bg,frame,logo,font,0) as a,r.native_recipe_frame(job,bg,frame,logo,font,2) as b:
+            self.assertEqual(a.getpixel((53,53)),b.getpixel((53,53)))
+            self.assertNotEqual(a.tobytes(),b.tobytes())
+
 if __name__=="__main__":unittest.main()
