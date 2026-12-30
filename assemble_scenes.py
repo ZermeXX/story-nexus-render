@@ -194,8 +194,232 @@ def _entry_asset(entry):
     return entry.get("file_name") or entry.get("video_file") or a.get("video_file") or a.get("image_reference")
 
 
+def _approved_receipt_binding(entry, ed, slot):
+    """Use the existing Exports transport for the recorded physical MP4, never
+    replace arbitrary user-selected media by name. Hash/stream checks follow."""
+    reg = _record(ed.get("register"))
+    receipt = _record(reg.get("render_receipt"))
+    sha = receipt.get("mp4_sha256")
+    file = _record(_record(receipt.get("files")).get("mp4"))
+    path = file.get("path")
+    sid = slot["scene_id"]
+    if (reg.get("montage_status") != "PHYSICAL_SEGMENT_PASS_SAVED"
+            or receipt.get("id") != sid or receipt.get("decode") != "PASS"
+            or receipt.get("ffprobe") != "PASS" or receipt.get("visual_sample_checked") is not True
+            or receipt.get("audio_streams") != 0 or not isinstance(sha, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)
+            or any(receipt.get(k) != slot[k] for k in
+                   ("start_sample", "end_sample", "frame_start", "frame_end_exclusive"))
+            or receipt.get("video_frames") != slot["frame_count"]):
+        raise ValueError("physically checked MP4 receipt does not match global frames")
+    selected = _entry_asset(entry)
+    # Older manifests explicitly select an MP4; its hash is still verified.
+    if isinstance(selected, str) and Path(selected).suffix.lower() == ".mp4":
+        return selected, sha.lower()
+    if (selected != _record(ed.get("image")).get("path") or not isinstance(path, str)
+            or Path(path).name != sid + ".mp4" or not file.get("library_file_id")):
+        raise ValueError("select the exact physically checked MP4; working image or receipt identity conflicts")
+    return "05_Nexus_Montage/Exports/" + Path(path).name, sha.lower()
+
+
+def approved_native_recipe(manifest, ed, slot, entry):
+    """Reuse the stored Nexus Motion data contract, not the HyperFrames engine.
+    Reference-only or unverified source records may never execute."""
+    notes = manifest["production_notes"]
+    motion = ed["motion"]
+    kind = motion["mode"]
+    refs = _record(notes.get("motion_reference_only"))
+    header = _record(refs.get("header"))
+    if refs.get("activation") is not True or header.get("production_activation") is not True:
+        raise ValueError("reference recipe is not approved for production activation")
+    if notes.get("production_ready") is not True:
+        raise ValueError("production_ready is not true")
+    if motion.get("status") not in ("unchanged","keep_existing_reference"):
+        raise ValueError("motion status still preflight/candidate/blocked or reserved for existing video")
+    recipe = _record(_record(refs.get("recipes")).get(motion.get("recipe_file")))
+    data = _record(recipe.get("hyperframes"))
+    cfg = _record(data.get(kind))
+    # Existing envelope is treated exclusively as versioned data. No engine,
+    # browser, Node, GSAP, or HyperFrames stage is invoked.
+    if (recipe.get("scene_id") != slot["scene_id"] or data.get("version") != "0.10.75"
+            or set(data) != {"version", "frames", "highlights", kind} or data.get("highlights") != []
+            or data.get("frames") != slot["frame_count"]
+            or header.get("fps_for_recipe_preflight") != 30
+            or header.get("sample_rate") != slot["sample_rate"]
+            or not _matches_samples(recipe.get("duration_sec"),slot["end_sample"]-slot["start_sample"],slot["sample_rate"])):
+        raise ValueError("recipe identity, frame count or timing conflicts with global slot; no implicit retiming")
+    if ed.get("frame_required") is not True:
+        raise ValueError("native Evidence/Infographic requires original branded frame")
+    if entry.get("camera_movement","static") not in ("static","none") or entry.get("transition","cut") not in ("cut","none","hard_cut"):
+        raise ValueError("native recipe cannot also animate or fade the fixed brand layer")
+    if kind == "evidence":
+        from hyperframes.evidence import read_evidence
+        read_evidence(cfg,slot["frame_count"])
+    elif kind == "infographic":
+        from hyperframes.infographic import read_infographic
+        read_infographic(cfg,slot["frame_count"])
+        if cfg["kind"] != "timeline":
+            raise ValueError("native Infographic supports timeline only; bars/metrics need approved native layout")
+    else:
+        raise ValueError("native recipe kind not supported")
+    source = cfg["source"]
+    provenance = _record(_record(refs.get("provenance")).get(source["file_name"]))
+    if (provenance.get("release_allowed") is not True or provenance.get("sha256") != source["sha256"]
+            or recipe.get("file_name") != source["file_name"]
+            or Path(str(_entry_asset(entry) or "")).name != source["file_name"]):
+        raise ValueError("recipe source release, SHA-256 or selected source path not confirmed")
+    if kind == "evidence":
+        original = _record(provenance.get("original"))
+        if (original.get("production_release") is not True or not original.get("license")
+                or not original.get("source_url") or original.get("sha256") != source["sha256"]
+                or not ed.get("original_candidate") or original.get("id") != ed.get("original_candidate")):
+            raise ValueError("archival source rights, provenance or candidate identity not confirmed")
+    brand = _record(notes.get("brand"))
+    invariants = _record(_record(notes.get("invariants")).get("brand"))
+    if brand.get("background") != "#222222" or brand.get("graphics") != "#CAA65C" or brand.get("font") != "Raleway 700":
+        raise ValueError("original Histoviva palette and typeface required")
+    files = _record(brand.get("files"))
+    bindings={}
+    for name,key in (("Histoviva_Master_Frame.png","frame_sha256"),("Raleway_700Bold.ttf","font_sha256"),
+                     ("Histoviva_Logo_01_Dark_Gold_Transparent.png","logo_sha256")):
+        b = _record(files.get(name))
+        if (not isinstance(b.get("path"),str) or Path(b["path"]).name != name
+                or not isinstance(b.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",b["sha256"])
+                or b["sha256"] != invariants.get(key)):
+            raise ValueError("missing verified original Brand Kit asset: "+name)
+        bindings[name]=b
+    return {"kind":kind,"config":cfg,"brand":bindings}
+
+
+def native_recipe_assets(job, source, assets_dir, folder_id):
+    from PIL import Image, ImageFont
+    from hyperframes.evidence import load_source
+    cfg=job["config"]
+    load_source(source,cfg["source"]).close()
+    paths={}
+    for name,b in job["brand"].items():
+        p=resolve_asset(b["path"],assets_dir,folder_id)
+        if p is None or file_fingerprint(p)["sha256"] != b["sha256"]:
+            raise ValueError("Brand Kit SHA-256 mismatch or missing: "+name)
+        paths[name]=p
+    with Image.open(paths["Histoviva_Master_Frame.png"]) as im:
+        if im.size!=(3840,2160) or im.mode!="RGBA" or im.format!="PNG":
+            raise ValueError("original UHD alpha frame required")
+        # Frame must not occlude the protected interior.
+        if im.getchannel("A").crop((185,115,3655,2005)).getextrema() != (0,0):
+            raise ValueError("original frame occludes safe interior; verify composition")
+    with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
+        if im.format!="PNG" or im.mode!="RGBA":
+            raise ValueError("original transparent logo required")
+    ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
+    return paths
+
+
+def native_states(job, frames):
+    """Frame-indexed finite state changes. No local duration rounding."""
+    items=job["config"]["items"]
+    if job["kind"]=="evidence":
+        states=[]
+        for n in range(frames):
+            state=next(((i,min(n-item["start"],min(4,(item["end"]-item["start"])//2)))
+                        for i,item in enumerate(items) if item["start"]<=n<item["end"]),(-1,0))
+            states.append(state)
+        return states
+    return [tuple(i for i,item in enumerate(items) if item["frame"]<=n) for n in range(frames)]
+
+
+def native_recipe_frame(job, source, frame, logo, font_path, state):
+    """Non-generative, fixed UHD brand layer; source pixels only for Evidence.
+    Timeline text is exactly recipe data. Old working raster is not overlaid."""
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    from hyperframes.evidence import pixel_box
+    cfg=job["config"]
+    canvas=Image.new("RGBA",(3840,2160),"#222222")
+    d=ImageDraw.Draw(canvas)
+    gold="#CAA65C"
+    white="#FFFFFF"
+    def label(text, x,y,width,height,size=62,color=white,opacity=255):
+        # Wrap and reduce only within the reserved text box; no clipping.
+        while size>=32:
+            font=ImageFont.truetype(str(font_path),size)
+            lines=[];line=""
+            for word in text.split():
+                proposed=(line+" "+word).strip()
+                if d.textlength(proposed,font=font)>width and line:
+                    lines.append(line);line=word
+                else:line=proposed
+            if line:lines.append(line)
+            h=len(lines)*int(size*1.3)
+            if h<=height and all(d.textlength(x,font=font)<=width for x in lines):
+                for i,line in enumerate(lines):
+                    fill=(*ImageColor.getrgb(color),opacity)
+                    if opacity<255: # blend on solid backdrop, never fade the frame or logo
+                        fill=tuple(round(c*opacity/255+34*(1-opacity/255)) for c in fill[:3])+(255,)
+                    d.text((x,y+i*int(size*1.3)),line,font=font,fill=fill)
+                return
+            size-=2
+        raise ValueError("approved text exceeds safe layout")
+    from PIL import ImageColor
+    def paste(im, box):
+        x,y,w,h=box
+        fit=ImageOps.contain(im,(w,h),Image.Resampling.LANCZOS)
+        pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
+        canvas.alpha_composite(fit,pos)
+        return (*pos,fit.width,fit.height)
+    paste(logo,(185,115,170,170))
+    if job["kind"]=="evidence":
+        label("ARCHIVAL IMAGE",2770,135,885,100,62,gold)
+        lx,ly,lw,lh=paste(source,(205,340,1710,1500))
+        i,phase=state
+        if i>=0:
+            item=cfg["items"][i]
+            x1,y1,x2,y2=pixel_box(item["region"],source.width,source.height)
+            bx,by,bw,bh=lx+x1*lw/source.width,ly+y1*lh/source.height,(x2-x1)*lw/source.width,(y2-y1)*lh/source.height
+            d.rectangle((bx,by,bx+bw,by+bh),outline=gold,width=6)
+            d.line((bx+bw,by+bh/2,2050,1035,2150,1035),fill=gold,width=5)
+            paste(source.crop((x1,y1,x2,y2)),(2150,360,1475,1270))
+            fade=min(4,(item["end"]-item["start"])//2)
+            label(item["caption"],2150,1660,1475,280,62,white,round(255*math.sin(math.pi*phase/(2*fade))))
+    else:
+        label(cfg["title"],410,135,3200,180,76,gold)
+        label("Source: "+cfg["citation"],205,1840,3420,145,46)
+        items=cfg["items"]
+        d.line((1100,455,1100,455+290*(len(items)-1)),fill=gold,width=4)
+        for i in state:
+            item=items[i];y=455+290*i
+            d.ellipse((1083,y-17,1117,y+17),fill=gold)
+            label(item["date"],245,y-40,770,175,68,gold)
+            label(item["label"],1200,y-48,1770,215,66)
+            label(item["status"].capitalize(),3030,y-40,570,175,48,gold)
+    canvas.alpha_composite(frame)
+    return canvas.convert("RGB")
+
+
+def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
+    """Produce only finite state rasters, then feed exact frame sequence into
+    the existing CPU assembly encoder. No per-frame AI or separate renderer."""
+    from PIL import Image
+    from hyperframes.evidence import load_source
+    job=entry["_approved_native_recipe"]
+    if fps!=30:
+        raise ValueError("native recipes require the approved 30 FPS timebase")
+    paths=native_recipe_assets(job,source,assets_dir,folder_id)
+    work.mkdir(parents=True,exist_ok=False)
+    states=native_states(job,entry["_approved_slot"]["frame_count"])
+    saved={}
+    with load_source(source,job["config"]["source"]) as im, Image.open(paths["Histoviva_Master_Frame.png"]) as frame, Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as logo:
+        for n,state in enumerate(states):
+            dst=work/f"frame_{n:06d}.png"
+            if state in saved:
+                os.link(saved[state],dst)
+            else:
+                native_recipe_frame(job,im,frame,logo,paths["Raleway_700Bold.ttf"],state).save(dst,format="PNG",compress_level=1)
+                saved[state]=dst
+    return work/"frame_%06d.png"
+
+
 def prepare_approved_motion(manifest, entries, slots):
-    """Compile supported existing V8.1 operations. Never activate reference-only recipes.
+    """Compile supported existing V8.1 operations. Never activate an unapproved reference recipe.
     A physical receipt binds an already composed clip; working JPGs are not final layouts.
     Return reasons per scene rather than approximating unsupported editorial instructions.
     """
@@ -209,7 +433,7 @@ def prepare_approved_motion(manifest, entries, slots):
         mode, status = motion.get("mode"), motion.get("status")
         a = _record(entry.get("assets"))
         reasons = []
-        if "_approved_slot" in entry or "_approved_asset_sha256" in entry:
+        if any(k in entry for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe")):
             reasons.append("reserved internal renderer field")
         if "hyperframes" in entry:
             reasons.append("HyperFrames BLOCKED")
@@ -229,27 +453,28 @@ def prepare_approved_motion(manifest, entries, slots):
             reasons.append("approved source must be JPG/PNG or existing video")
         if mode not in ("keep", "evidence", "map", "infographic", "motion"):
             reasons.append("unknown Nexus Motion mode: " + str(mode))
-        if status not in ("unchanged", "keep_accepted_existing", "alternate_only_keep_existing_mp4", "keep_existing_reference"):
+        if not receipt and not (mode in ("evidence","infographic") and motion.get("recipe_file")) and status not in ("unchanged", "keep_accepted_existing", "alternate_only_keep_existing_mp4", "keep_existing_reference"):
             reasons.append(f"Nexus Motion {mode}/{status}: {motion.get('reason_ru') or 'no approved executable recipe'}")
         compiled = dict(entry)
         # An existing pre-composed, physically checked MP4 can execute its individual motion
         # as-is, but only when the manifest selects that exact file and the hash matches.
         if receipt:
-            sha = receipt.get("mp4_sha256")
-            if (reg.get("montage_status") != "PHYSICAL_SEGMENT_PASS_SAVED"
-                    or receipt.get("id") != sid or receipt.get("decode") != "PASS"
-                    or receipt.get("ffprobe") != "PASS" or receipt.get("visual_sample_checked") is not True
-                    or receipt.get("audio_streams") != 0 or not isinstance(sha, str)
-                    or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)
-                    or suffix != ".mp4" or any(receipt.get(k) != slot[k] for k in
-                        ("start_sample", "end_sample", "frame_start", "frame_end_exclusive"))
-                    or receipt.get("video_frames") != slot["frame_count"]):
-                reasons.append("select the exact physically checked MP4 with matching hash and global frames")
-            else:
-                compiled["_approved_asset_sha256"] = sha.lower()
+            try:
+                name,sha=_approved_receipt_binding(entry,ed,slot)
+                compiled.update(file_name=name,video_file=name,_approved_asset_sha256=sha)
+                compiled["assets"]={**a,"video_file":name}
+            except ValueError as exc:
+                reasons.append(str(exc))
             if camera not in ("static", "none") or entry.get("transition", "cut") not in ("cut", "none", "hard_cut"):
                 reasons.append("do not reanimate or alter a physically composed clip")
             compiled["video_duration_mode"] = "native"
+        elif mode in ("evidence","infographic") and motion.get("recipe_file"):
+            try:
+                compiled["_approved_native_recipe"]=approved_native_recipe(manifest,ed,slot,entry)
+                compiled["video_duration_mode"]="freeze"
+                compiled["camera_policy"]="native"
+            except (ValueError,TypeError) as exc:
+                reasons.append(f"Nexus Motion {mode}/{status}: {exc}")
         else:
             # Only explicit, native V8.1 fullscreen operations on an identified approved
             # unframed source are executable; never interpret Russian free-form decisions.
@@ -284,6 +509,10 @@ def prepare_approved_motion(manifest, entries, slots):
             errors.extend(f"{sid}: {r}" for r in reasons)
         compiled["_approved_slot"] = slot
         planned.append(compiled)
+    for i,e in enumerate(planned):
+        if i and ("_approved_native_recipe" in e or "_approved_asset_sha256" in e):
+            if planned[i-1].get("transition","cut") not in ("cut","none","hard_cut"):
+                errors.append(f"{e['scene_id']}: incoming transition would alter fixed brand or accepted MP4")
     if errors:
         raise ValueError("[NEXUS MOTION] Unsupported or unapproved instructions:\n" + "\n".join(errors))
     return planned
@@ -514,11 +743,13 @@ def verify_assets(entries, assets_dir, folder_id, lt_cfg, sentence_pad, strict=F
         if video:
             try:
                 fingerprint = file_fingerprint(video["path"])["sha256"]
-                if fingerprint in seen_video and e.get("allow_video_reuse") is not True:
+                if fingerprint in seen_video and e.get("allow_video_reuse") is not True and "_approved_native_recipe" not in e:
                     errors.append(f"Scene {i}: duplicate video content from scene {seen_video[fingerprint]}")
                 seen_video.setdefault(fingerprint, i)
                 duration, sync = scene_timing(e, Path(video["path"]), Path(voice["path"]) if voice else None, sentence_pad, fps)
                 sync["camera_policy"] = camera_policy(e, video["path"])
+                if "_approved_native_recipe" in e:
+                    native_recipe_assets(e["_approved_native_recipe"],Path(video["path"]),assets_dir,folder_id)
                 if sync.get("extension_sec", 0) > 0:
                     warning = f"Scene {i} ({video['file']}): {sync['extension_strategy']} +{sync['extension_sec']:.3f}s"
                     report["warnings"].append(warning)
@@ -650,6 +881,7 @@ def seg_cache_key(entry, vid, voice, ambient, w, h, fps, preset, crf, lt_on, dur
     payload = {
         "ver": CACHE_SCHEMA,
         "renderer": file_fingerprint(__file__),
+        "native_recipe": entry.get("_approved_native_recipe"),
         "vid": file_fingerprint(vid),
         "voice": file_fingerprint(voice),
         "ambient": file_fingerprint(ambient),
@@ -999,7 +1231,11 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     scale = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
              f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p")
 
-    inputs = ["-i", str(vid)]
+    if "_approved_native_recipe" in entry:
+        sequence=native_recipe_sequence(entry,vid,assets_dir,folder_id,tmp_dir/f"native_{idx:03d}",fps)
+        inputs=["-framerate",str(fps),"-start_number","0","-i",str(sequence)]
+    else:
+        inputs = ["-i", str(vid)]
     if voice is not None:
         inputs += ["-i", str(voice)]
     if ambient is not None:
@@ -1015,9 +1251,9 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     timing = "setpts=PTS-STARTPTS,"
     if mode == "loop" and not still:
         inputs = ["-stream_loop", "-1"] + inputs
-    elif still:
+    elif still and "_approved_native_recipe" not in entry:
         timing += f"tpad=stop_mode=clone:stop_duration={dur},"
-    elif not math.isfinite(source_dur) or source_dur <= 0:
+    elif not still and (not math.isfinite(source_dur) or source_dur <= 0):
         raise ValueError("Invalid source video duration: " + str(vid))
     elif source_dur < dur and mode == "stretch":
         timing += f"setpts={dur/source_dur:.9f}*PTS,"
@@ -1222,7 +1458,7 @@ def main():
         or os.environ.get("GDRIVE_FOLDER_ID", "")
     ).strip()
 
-    if any("_approved_slot" in e or "_approved_asset_sha256" in e for e in entries):
+    if any(any(k in e for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe")) for e in entries):
         raise ValueError("[APPROVED TIMELINE] reserved internal renderer field")
     slots = read_approved_scene_boundaries(manifest, fps)
     if slots is None and _record(manifest.get("production_notes")).get("master_wav"):
@@ -1236,6 +1472,8 @@ def main():
         if manifest.get("overlays") or sentence_pad != 0 or lt_cfg.get("enabled") is not False or brand.get("enabled") is not False:
             raise ValueError("[APPROVED TIMELINE] disable global overlays/branding and sentence padding")
         entries = prepare_approved_motion(manifest, entries, slots)
+        if fps != 30 and any("_approved_native_recipe" in e for e in entries):
+            raise ValueError("native recipe requires 30 FPS")
     assets_dir = Path(args.assets_dir)
     assets_dir.mkdir(parents=True, exist_ok=True)
     if slots is not None:
