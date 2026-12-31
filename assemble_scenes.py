@@ -316,6 +316,8 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             paths[name]=p
         return paths
     with load_source(source,cfg["source"]) as raster:
+        if "embedded_final" in cfg and raster.size!=(2752,1536):
+            raise ValueError("unexpected embedded finale raster")
         if job["kind"] in ("card_focus","panel_focus","branded_focus"):
             if raster.size!=tuple(cfg["size"]):
                 raise ValueError("card focus source size mismatch")
@@ -340,17 +342,18 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             if im.format!="PNG" or im.mode!="RGBA" or im.size!=(1024,1024):
                 raise ValueError("original transparent logo required")
         return paths
-    with Image.open(paths["Histoviva_Master_Frame.png"]) as im:
-        if im.size!=(3840,2160) or im.mode!="RGBA" or im.format!="PNG":
-            raise ValueError("original UHD alpha frame required")
-        # Frame must not occlude the protected interior.
-        if im.getchannel("A").crop((185,115,3655,2005)).getextrema() != (0,0):
-            raise ValueError("original frame occludes safe interior; verify composition")
-    with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
-        if im.format!="PNG" or im.mode!="RGBA":
-            raise ValueError("original transparent logo required")
-    if job["kind"]!="panel_focus" or "captions" in cfg:
-        ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
+    if "embedded_final" not in cfg:
+        with Image.open(paths["Histoviva_Master_Frame.png"]) as im:
+            if im.size!=(3840,2160) or im.mode!="RGBA" or im.format!="PNG":
+                raise ValueError("original UHD alpha frame required")
+            # Frame must not occlude the protected interior.
+            if im.getchannel("A").crop((185,115,3655,2005)).getextrema() != (0,0):
+                raise ValueError("original frame occludes safe interior; verify composition")
+        with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
+            if im.format!="PNG" or im.mode!="RGBA":
+                raise ValueError("original transparent logo required")
+        if job["kind"]!="panel_focus" or "captions" in cfg:
+            ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
     for layer in cfg.get("layers",[]):
         p=resolve_asset(layer["path"],assets_dir,folder_id)
         if p is None or file_fingerprint(p)["sha256"] != layer["sha256"]:
@@ -404,6 +407,18 @@ def native_states(job, frames):
     if job["kind"] in ("map","parallax"):
         return list(range(frames))
     if job["kind"]=="framed_layers":
+        if "embedded_final" in job["config"]:
+            cfg=job["config"]
+            if frames!=cfg["frames"]:
+                raise ValueError("finale slot mismatch")
+            if cfg["embedded_final"]=="folio_fade":
+                return [max(0,n-164) for n in range(frames)]
+            if cfg["embedded_final"]=="full_subscribe":
+                sub=cfg["subscribe"]
+                if (sub["source_start_frame"],sub["start_frame"],sub["frame_count"])!=(0,150,150):
+                    raise ValueError("invalid full subscribe timing")
+                return [max(-1,n-150) for n in range(frames)]
+            return [-1]*frames
         results=[tuple(i for i,x in enumerate(job["config"]["layers"]) if x["start"]<=n<x["end"]) for n in range(frames)]
         if "split_pan" in job["config"]:
             if frames!=job["config"]["split_pan"]["frames"]:
@@ -504,6 +519,18 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
+    if "embedded_final" in cfg:
+        # The verified JPG already contains its frame, lettering and logo.
+        canvas=ImageOps.pad(source.convert("RGBA"),(3840,2160),
+                            method=Image.Resampling.LANCZOS,color="#222222")
+        if cfg["embedded_final"]=="folio_fade" and state:
+            box=(1380,456,2460,1792)
+            with canvas.crop(box) as folio:
+                canvas.paste(Image.blend(folio,Image.new("RGBA",folio.size,"#222222"),state/90),box)
+        elif cfg["embedded_final"]=="full_subscribe" and state>=0:
+            with Image.open(paths["subscribe_frames"]/f"frame_{state:06d}.png") as overlay:
+                paste(overlay.convert("RGBA"),tuple(cfg["subscribe"]["box"]))
+        return canvas.convert("RGB")
     if job["kind"]=="branded_focus":
         # The verified JPG is a reference only. Never composite its baked type.
         layout=cfg["typeset"]
@@ -720,9 +747,9 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
     with ExitStack() as stack:
         im=stack.enter_context(load_source(source,job["config"]["source"]))
         frame=logo=None
-        if job["kind"]!="card_focus":
+        if job["kind"]!="card_focus" and "embedded_final" not in job["config"]:
             frame=stack.enter_context(Image.open(paths["Histoviva_Master_Frame.png"]))
-        if job["kind"]!="card_focus" or "brand_d" in job["config"]:
+        if "embedded_final" not in job["config"] and (job["kind"]!="card_focus" or "brand_d" in job["config"]):
             logo=stack.enter_context(Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]))
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
@@ -933,6 +960,38 @@ def approved_subscribe(brand,slot,job):
 
 def approved_static_layers(manifest, ed, slot, row, job):
     """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
+    if "embedded_final" in job:
+        spec=_record(job["embedded_final"])
+        mode=spec.get("mode")
+        src=job["source"]
+        expected={"folio_fade":255,"full_subscribe":300,"clean_end":128}
+        sub=mode=="full_subscribe"
+        if (not isinstance(mode,str) or mode not in expected or slot["frame_count"]!=expected[mode]
+                or spec.get("source_sha256")!=src["sha256"] or spec.get("scene_id")!=slot["scene_id"]
+                or spec.get("approved_by")!="user" or ed.get("frame_required") is not True
+                or job.get("operation")!=("branding" if sub else "framed_layers")
+                or job.get("clean_unframed_base") is not False or job.get("layers")!=[]
+                or any(k in job for k in ("card_focus","split_pan","base_motion"))
+                or row.get("camera_movement")!="static" or row.get("transition")!="cut"
+                or row.get("transition_duration")!=0 or ("subscribe" in job)!=sub):
+            raise ValueError("invalid embedded finale")
+        if sub:
+            brand=manifest["production_notes"]["brand"]
+            decision=_record(brand.get("subscribe_decision"))
+            anchor=decision.get("anchor_sample")
+            if (decision.get("scene_id")!=slot["scene_id"] or decision.get("audio") is not False
+                    or decision.get("approved_by")!="user" or type(anchor)!=int
+                    or _nearest(anchor*30,slot["sample_rate"])!=slot["frame_start"]+150
+                    or slot["end_sample"]-anchor!=5*slot["sample_rate"]):
+                raise ValueError("invalid subscribe speech anchor")
+        if sub and job["subscribe"]!={"start_frame":150,"source_start_frame":0,
+                "frame_count":150,"box":[677,300,2760,1553]}:
+            raise ValueError("unverified subscribe placement")
+        if mode=="folio_fade" and (spec.get("hold_frames"),spec.get("fade_frames"))!=(165,90):
+            raise ValueError("invalid folio fade")
+        return {"kind":"framed_layers","brand":{},"config":{"embedded_final":mode,
+                "frames":expected[mode],"layers":[],"source":{"file_name":Path(src["path"]).name,
+                "sha256":src["sha256"]}}}
     if "card_focus" in job:
         spec=_record(job["card_focus"])
         src=job["source"]
