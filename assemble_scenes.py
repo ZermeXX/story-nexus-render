@@ -425,6 +425,8 @@ def native_states(job, frames):
         spec = job["config"]["diagram"]
         if frames != spec["frames"]:
             raise ValueError("diagram duration mismatch")
+        if spec.get("pullback_percent"):
+            return [(-1, k) for k in range(frames)]
         states = []
         for i, (start, stop) in enumerate(zip(spec["edges"], spec["edges"][1:])):
             for k in range(start, stop):
@@ -707,9 +709,26 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             lut = [round(v+0.45*max(0, min(v-44, 210-v))) for v in range(256)]
             source = source.point(lut*3+list(range(256)))
         with source.crop(box) as diagram:
-            if gain:
+            if spec.get("pullback_percent"):
+                t = gain / (spec["frames"] - 1)
+                scale = (1 + spec["pullback_percent"] / 100 * (1-t*t*(3-2*t))) ** -1
+                dx, dy = (v*(1-scale)/2 for v in diagram.size)
+                diagram = diagram.resize(diagram.size, Image.Resampling.LANCZOS,
+                                         box=(dx, dy, diagram.width-dx, diagram.height-dy))
+            if spec.get("checklist"):
+                ink = ImageDraw.Draw(diagram)
+                for idx, caption in enumerate(spec["checklist"]):
+                    ink.text((round(source.width*.13), round(source.height*(.11+.20*idx))),
+                             caption, anchor="lm", fill=gold,
+                             font=ImageFont.truetype(str(font_path), 86))
+                left = round(source.width*.70)
+                botanical = diagram.crop((left, 0, diagram.width, diagram.height))
+                diagram.paste(ImageEnhance.Contrast(botanical).enhance(.62), (left, 0))
+            if gain and active >= 0:
                 region = pixels(spec["regions"][active])
-                with source.crop(region) as tile:
+                tile = source.crop(region) if not spec.get("checklist") else diagram.crop(
+                    (region[0]-box[0], region[1]-box[1], region[2]-box[0], region[3]-box[1]))
+                with tile:
                     bright = ImageEnhance.Brightness(tile).enhance(1+gain/40)
                     mask = tile.convert("L").point(lambda v: max(0, min(255, (v-52)*6, (228-v)*4)))
                     diagram.paste(bright, (region[0]-box[0], region[1]-box[1]), mask)
@@ -1278,6 +1297,11 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
+            "V01-051": "32bf25496be6e1a662addbe210f4d00441cbb740c9f54fd2952cac35e907348a",
+            "V04-052": "bdefb43c9db5d614b689d904dcf9f87dd9d68b470900b5c5f38f09da2623e434",
+            "V04-071": "18d61fdcd8e3f600a2b5d1e63db9e9fb4a85171a6a041ef912d70359c82d5cee",
+            "V05-032": "6cbe3ff5314c3f2da5889fa8fa666a5ce9ec38baa510db984cd97d0d5fb724ee",
+            "V06-012": "6e138b7d8b1e2ad37f0b4099694d1157a33578cfe320cd92d96b701c39b647ee",
             "V06-061": "ca9843d9910ac5ce201ba95a6343f71db9a1c42c8d2db6aa25c2106bdc678880",
             "V06-071": "46f9f6147b4d9eb7e9c4c98cbf3753d8db02d116de3d1eacb49f5447ca72650e",
             "V06-082": "e9f72890ef1fb748c18f500d2c31215d53b1ab78c8eac94ad22d6e1d80d6142c",
