@@ -609,6 +609,10 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                          for k, v in enumerate(box))
 
         box = pixels(spec["box"])
+        if spec.get("line_contrast"):
+            # Lift faint linework without changing the neutral background or alpha.
+            lut = [round(v+0.45*max(0, min(v-44, 210-v))) for v in range(256)]
+            source = source.point(lut*3+list(range(256)))
         with source.crop(box) as diagram:
             if gain:
                 region = pixels(spec["regions"][active])
@@ -1148,6 +1152,19 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
+            "V01-032": "28f2707c946bb8617d1a960e6e225556224a2317e8eae272ba639299d9423c8d",
+            "V01-041": "e78182d9c7d232b9d8a6c471a7a43c7135c77f07217ed22d6ca900766d61a81b",
+            "V02-022": "0c2d0d4992ce7cf01b16430f1a1345971b6db1a1ca31c3cff04661bd9176a4ea",
+            "V02-062": "0bad55b8a5ca35800400eb471991f8ed241d0a27291d05656c49290ffcfcdbe2",
+            "V03-042": "afb7ec637926b9f12439b6a1205904b3e77557b71e92ad42b33837491c52a302",
+            "V04-031": "9f4756e0d9faf17ef1b4faca0739ea152acd7ba7cc6968a5e10eb63059080340",
+            "V04-042": "c5d564e42d49be3f5c254ca15155460a72c8bdb808d278c0f5898d3a3eb84874",
+            "V06-042": "e43cb6c535b9375fe5b52605d308a32d2dd92d1cf0b0257a514205c55c860c7f",
+            "V06-051": "f4526881975287b8b2bd093f3056a76e07d9bf42366e8897619d81fba198b8c8",
+            "V06-052": "9ee466a6522b55ce68c2b1765f2cb9198bce268dae327e05822e4f5b15c4a1ca",
+            "V06-091": "355674f75f2b062414fbd367b74e9c12077299523047ffe204ff68e7dbd83f39",
+            "V06-112": "6a4996a96e660a4c6bc66ac307b6e960040eba65d5a22abbe145eccb9a8d6a14",
+            "V07-062": "729042a5d8cac911a907a8889ab091b2dc482ba83aa3b8b94c47494c3a837e47",
             "V03-061": "a38fde7f4f5882fd4f83c2c897d0cb6eace564a046b4164cadf9a13a234f97dc",
             "V03-082": "2ca91f32a8152d7f592a2fd4fdf77237807cecfd79bd55e10ab5d35ac781a02d",
             "V04-041": "ef6bbedfe868a25442c730da45199283f57e4425fb8535ff7f9f170f0e9f842d",
