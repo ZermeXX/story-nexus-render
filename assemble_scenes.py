@@ -1297,6 +1297,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
+            "V03-022": "6c2da41140dc6c016dc9967f2d4f14ee428b50173b1fe5b5f58891bab0ef1051",
+            "V03-072": "aa8531812a57aaaef763dcf276b125b15b254fa982f7f7722aecc9769927ce9e",
             "V01-051": "32bf25496be6e1a662addbe210f4d00441cbb740c9f54fd2952cac35e907348a",
             "V04-052": "bdefb43c9db5d614b689d904dcf9f87dd9d68b470900b5c5f38f09da2623e434",
             "V04-071": "18d61fdcd8e3f600a2b5d1e63db9e9fb4a85171a6a041ef912d70359c82d5cee",
