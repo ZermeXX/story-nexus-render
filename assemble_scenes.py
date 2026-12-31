@@ -986,7 +986,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
             marks=sync.get("sample_ranges")
             master=manifest["production_notes"]["master_wav"]
             rate=slot["sample_rate"]
-            if (spec.get("layout")!="captioned_panels" or rate!=master["sample_rate"]
+            if (spec.get("layout") not in ("captioned_panels","compact_panels","symbol_pairs")
+                    or rate!=master["sample_rate"]
                     or sync.get("master_sha256")!=master["sha256"]
                     or not isinstance(marks,list) or len(marks)!=len(boxes)):
                 raise ValueError("invalid panel speech binding")
@@ -1002,7 +1003,15 @@ def approved_static_layers(manifest, ed, slot, row, job):
                     raise ValueError("invalid panel speech frames")
                 windows.append((start,end))
                 cursor=mark[1]
-            config["speech_windows"]=windows
+            # Map chronological speech cues to the original fixed visual regions.
+            order=sync.get("panel_order",list(range(1,len(boxes)+1)))
+            if (not isinstance(order,list) or any(type(k)!=int for k in order)
+                    or sorted(order)!=list(range(1,len(boxes)+1))):
+                raise ValueError("invalid speech panel order")
+            by_panel=[None]*len(boxes)
+            for panel,window in zip(order,windows):
+                by_panel[panel-1]=window
+            config["speech_windows"]=by_panel
         if "brand_d" in spec:
             decision=_record(ed.get("branding_decision"))
             name="Histoviva_Logo_01_Dark_Gold_Transparent.png"
