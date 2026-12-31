@@ -349,6 +349,15 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             # Frame must not occlude the protected interior.
             if im.getchannel("A").crop((185,115,3655,2005)).getextrema() != (0,0):
                 raise ValueError("original frame occludes safe interior; verify composition")
+        if job["kind"] == "reviewed_layout":
+            if "archive" in cfg:
+                asset = cfg["archive"]
+                path = resolve_asset(asset["path"], assets_dir, folder_id)
+                if path is None:
+                    raise ValueError("missing reviewed archive")
+                load_source(path, asset).close()
+                paths["archive"] = path
+            return paths
         with Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]) as im:
             if im.format!="PNG" or im.mode!="RGBA":
                 raise ValueError("original transparent logo required")
@@ -385,6 +394,11 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
+    if job["kind"] == "reviewed_layout":
+        if frames != job["config"]["frames"]:
+            raise ValueError("reviewed slot mismatch")
+        return [tuple(i for i, z in enumerate(job["config"]["layers"])
+                      if z["first_frame"] <= k < z["end_frame_exclusive"]) for k in range(frames)]
     if job["kind"] in ("card_focus","panel_focus","branded_focus"):
         if frames!=job["config"]["frames"]:
             raise ValueError("card focus slot mismatch")
@@ -450,6 +464,20 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     from hyperframes.evidence import pixel_box
     cfg=job["config"]
+    if job["kind"] == "reviewed_layout":
+        canvas = Image.new("RGBA", (3840, 2160), "#222222")
+        for i in state:
+            z = cfg["layers"][i]
+            raster = source if z["drive_id"] == cfg["source"]["drive_id"] else paths["archive_image"]
+            x, y, w, h = z["xywh"]
+            left, top, width, height = z["target_xywh"]
+            if x+w > raster.width or y+h > raster.height:
+                raise ValueError("reviewed crop outside raster")
+            with raster.crop((x, y, x+w, y+h)) as crop:
+                with ImageOps.contain(crop, (width, height), Image.Resampling.LANCZOS) as tile:
+                    canvas.alpha_composite(tile, (left, top))
+        canvas.alpha_composite(frame)
+        return canvas.convert("RGB")
     if job["kind"] in ("card_focus","panel_focus"):
         # Apply gain before fitting, without moving the source or branding.
         i,gain=state
@@ -749,7 +777,10 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
         frame=logo=None
         if job["kind"]!="card_focus" and "embedded_final" not in job["config"]:
             frame=stack.enter_context(Image.open(paths["Histoviva_Master_Frame.png"]))
-        if "embedded_final" not in job["config"] and (job["kind"]!="card_focus" or "brand_d" in job["config"]):
+        if job["kind"] == "reviewed_layout":
+            if "archive" in paths:
+                paths["archive_image"] = stack.enter_context(load_source(paths["archive"], job["config"]["archive"]))
+        elif "embedded_final" not in job["config"] and (job["kind"]!="card_focus" or "brand_d" in job["config"]):
             logo=stack.enter_context(Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]))
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
@@ -786,6 +817,39 @@ def verify_planned_static_drift(manifest, slots):
                    or not math.isclose(actual[k], expected[k], rel_tol=0, abs_tol=1e-9)
                    for k in ("video_duration_sec", "audio_duration_sec", "diff_sec"))):
         raise ValueError("static drift_guard conflicts with approved frame clock; do not retime source")
+
+
+def reviewed_layout(notes, slot, job):
+    """Compile reviewed crops without treating visual acceptance as a release."""
+    sid = slot["scene_id"]
+    group = notes["hold_composition_proposals_v34"]
+    spec = group["scenes"][sid]
+    layers = spec["layers"]
+    frame = group["static_overlay"]
+    src = job["source"]
+    archive = notes["archive"]["112r.jpg"] if sid == "V06-021" else None
+    # Bind both crops and destinations to the reviewed source fingerprints.
+    pins = {
+        "V03-011": "0e52dcf39028f42611da4b63dc254226f06074ff73ce536471acafe1ad3c138c",
+        "V06-021": "d0b38ce005124304325048c832156d206a1a2ddbd3264c253543055d83ca4e3b",
+    }
+    payload = [sid, job["operation"], layers, frame, src["path"], archive]
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    name = "Histoviva_Master_Frame.png"
+    if (digest != pins[sid] or frame != notes["brand"]["files"][name]
+            or group["canvas"] != [3840, 2160] or group["background"] != "#222222"
+            or group["fit"] != "contain_top_left" or spec["status"] != "USER_ACCEPTED_VISUAL_ONLY"
+            or spec["frame_count"] != slot["frame_count"] or job["frame_required"] is not True
+            or any(z["end_frame_exclusive"] != slot["frame_count"] for z in layers)):
+        raise ValueError("reviewed layout, frame or timing mismatch")
+    primary = layers[1 if archive else 0]
+    if (primary["drive_id"], primary["sha256"]) != (src["drive_id"], src["sha256"]):
+        raise ValueError("reviewed JPG binding mismatch")
+    cfg = {"source": dict(src, file_name=Path(src["path"]).name),
+           "layers": layers, "frames": slot["frame_count"]}
+    if archive:
+        cfg["archive"] = dict(archive, file_name=Path(archive["path"]).name, sha256=layers[0]["sha256"])
+    return {"kind": "reviewed_layout", "config": cfg, "brand": {name: frame}}
 
 
 def programmatic_plan(manifest, entries, slots, *, report_only=False):
@@ -845,7 +909,19 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
             reason.append("archive provenance and rights pending")
         compiled = dict(row, _approved_slot=slot, video_duration_mode="freeze")
         op = job.get("operation")
-        if op == "cinematic_camera":
+        if sid in ("V03-011", "V06-021") and "hold_composition_proposals_v34" in notes:
+            try:
+                compiled["_approved_native_recipe"] = reviewed_layout(notes, slot, job)
+                compiled["camera_policy"] = "native"
+                group = notes["hold_composition_proposals_v34"]
+                spec = group["scenes"][sid]
+                if (spec["active"] is not True or group["release_allowed"] is not True
+                        or spec["review_pending"] or spec.get("motion_approved") is not True
+                        or spec.get("rights_cleared") is not True):
+                    reason.append("reviewed layout inactive or pending motion and rights clearance")
+            except (ValueError, TypeError, KeyError) as exc:
+                reason.append("invalid reviewed layout: " + str(exc))
+        elif op == "cinematic_camera":
             if ed.get("frame_required") is not False or ed.get("cinematic_without_logo") is not True:
                 reason.append("cinematic source must be explicitly unframed")
             if (row.get("camera_movement") != job.get("camera_movement")
