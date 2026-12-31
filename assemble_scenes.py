@@ -301,6 +301,22 @@ def native_brand_bindings(manifest):
     return bindings
 
 
+def read_bound_scan(path, ref):
+    """Use reduced JPEG decoding for large foldouts, retaining all edges."""
+    from PIL import Image
+    if (path is None or Path(path).name != ref["file_name"]
+            or file_fingerprint(path)["sha256"] != ref["sha256"]):
+        raise ValueError("archive scan binding mismatch")
+    with Image.open(path) as im:
+        if im.format != "JPEG" or list(im.size) != ref["size"] or im.getexif().get(274, 1) != 1:
+            raise ValueError("unexpected archive scan geometry")
+        if im.width*im.height > 40000000:
+            im.draft("RGB", (3000, 3000))
+        if im.width*im.height > 40000000:
+            raise ValueError("archive decode exceeds CPU budget")
+        return im.convert("RGB")
+
+
 def native_recipe_assets(job, source, assets_dir, folder_id):
     from PIL import Image, ImageFont
     from hyperframes.evidence import load_source
@@ -363,6 +379,11 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
                 raise ValueError("original transparent logo required")
         if job["kind"]!="panel_focus" or "captions" in cfg:
             ImageFont.truetype(str(paths["Raleway_700Bold.ttf"]),54)
+    if job["kind"] == "scan_layout":
+        for ref in cfg["scan"]["scans"]:
+            path = resolve_asset(ref["path"], assets_dir, folder_id)
+            read_bound_scan(path, ref).close()
+            paths[ref["path"]] = path
     for layer in cfg.get("layers",[]):
         p=resolve_asset(layer["path"],assets_dir,folder_id)
         if p is None or file_fingerprint(p)["sha256"] != layer["sha256"]:
@@ -394,6 +415,12 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
+    if job["kind"] == "scan_layout":
+        if frames != job["config"]["scan"]["frames"]:
+            raise ValueError("archive slot mismatch")
+        if job["config"]["scan"]["mode"] == "labels":
+            return [0]*frames
+        return list(range(frames))
     if job["kind"] == "diagram_focus":
         spec = job["config"]["diagram"]
         if frames != spec["frames"]:
@@ -599,7 +626,73 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
-    if job["kind"] == "diagram_focus":
+    if job["kind"] == "scan_layout":
+        spec = cfg["scan"]
+        scans = paths["scan_images"]
+        mode = spec["mode"]
+        t = state / (spec["frames"]-1)
+        ease = t*t*(3-2*t)
+
+        def centered(text, cx, cy, width, size, color):
+            font = ImageFont.truetype(str(font_path), size)
+            if d.textlength(text, font=font) > width:
+                raise ValueError("scan label exceeds reserved width")
+            d.text((cx, cy), text, anchor="mm", font=font, fill=color)
+
+        def fit_scan(im, cx, cy, width, height, scale, shift=0):
+            inv = max(im.width/width, im.height/height)/scale
+            left = (im.width-width*inv)/2 - shift*inv
+            top = (im.height-height*inv)/2
+            with im.transform((width,height), Image.Transform.AFFINE,
+                              (inv,0,left,0,inv,top), resample=Image.Resampling.BICUBIC,
+                              fillcolor=(34,34,34)) as fitted:
+                canvas.paste(fitted, (cx-width//2,cy-height//2))
+
+        centered("HISTOVIVA", 593, 198, 465, 56, gold)
+        centered(spec["badge"], 3100, 198, 1040, 54, gold)
+        centered(spec["title"], 1920, 323, 3240, 78, gold)
+        side = mode in ("labels","stars","leaves","pools")
+        def smooth(v):
+            v = max(0, min(1, v))
+            return v*v*(3-2*v)
+        reveal = smooth(min(t,1-t)/0.17) if mode == "leaves" else 1
+        count = len(scans)
+        cell = 3340//count
+        for idx, im in enumerate(scans):
+            cx = round(1920-780*reveal) if side else 250+(idx*2+1)*cell//2
+            scale = (1+0.03*ease)/1.03
+            shift = 0
+            if mode == "labels":
+                scale = 1
+            elif mode in ("pan","triptych"):
+                shift = (2*ease-1)*min(48,max(0,(cell-80-1360*im.width/im.height)/2))
+                scale = 1
+            fit_scan(im,cx,1090,1590 if side else cell-80,1360,scale,shift)
+            if not side and spec["labels"]:
+                centered(spec["labels"][idx],cx,1835,cell-40,49,white)
+        if mode == "labels":
+            for k, text in enumerate(spec["labels"]):
+                centered(text,2760,800+280*k,1570,60,gold)
+        elif side:
+            im = scans[0]
+            if mode == "leaves":
+                boxes = [(0.16,0.13,0.84,0.55),(0.12,0.08,0.88,0.71)]
+                box = tuple(a+(b-a)*smooth((t-0.43)/0.14) for a,b in zip(*boxes))
+            elif mode == "stars":
+                y = 0.05 + 0.55*ease
+                box = (0.02,y,0.48,y+0.31)
+            else:
+                box = (0.41,0.28,0.92,0.93)
+            if reveal > 0:
+                centered(spec["labels"][0],2760,545,1650,58,
+                         tuple(round(34+(v-34)*reveal) for v in (202,166,92)))
+            if reveal > 0:
+                region = tuple(round(v*(im.width if k%2==0 else im.height)) for k,v in enumerate(box))
+                with im.crop(region) as detail:
+                    fit_scan(detail,2760,1170,1450,1010,(0.96+0.04*ease)*max(0.01,reveal))
+        if spec["footer"]:
+            centered(spec["footer"],1920,1945,3000,49,gold)
+    elif job["kind"] == "diagram_focus":
         from PIL import ImageEnhance
         spec = cfg["diagram"]
         active, gain = state
@@ -868,6 +961,10 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
                 paths["archive_image"] = stack.enter_context(load_source(paths["archive"], job["config"]["archive"]))
         elif "embedded_final" not in job["config"] and (job["kind"]!="card_focus" or "brand_d" in job["config"]):
             logo=stack.enter_context(Image.open(paths["Histoviva_Logo_01_Dark_Gold_Transparent.png"]))
+        if job["kind"] == "scan_layout":
+            paths["scan_images"] = [
+                stack.enter_context(read_bound_scan(paths[ref["path"]], ref))
+                for ref in job["config"]["scan"]["scans"]]
         for n,state in enumerate(states):
             dst=work/f"frame_{n:06d}.png"
             if state in saved:
@@ -1063,6 +1160,8 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
         elif op in ("framed_layers","branding"):
             try:
                 recipe=approved_static_layers(manifest, ed, slot, row, job)
+                if recipe["kind"] == "scan_layout" and job.get("scan_layout_approved") is not True:
+                    reason.append("archive layout pending visual approval")
                 if recipe["kind"] == "diagram_focus" and job.get("diagram_focus_approved") is not True:
                     reason.append("diagram focus pending visual approval")
                 if op=="branding":
@@ -1149,6 +1248,33 @@ def approved_subscribe(brand,slot,job):
 
 def approved_static_layers(manifest, ed, slot, row, job):
     """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
+    if "scan_layout" in job:
+        spec = job["scan_layout"]
+        pins = {
+            "V04-051": "c9daafd56ed696464757bf63eb27ab72af006e03234af023b32243face98dce7",
+            "V05-011": "d3dc090d8191f2ed5a5dd509943efe2db56dc5f476acb4feda8393e3dc775ec5",
+            "V05-022": "de59179dd06de054bbd9e3d9e4a08272028d736571572aabf229aebff0aa86e3",
+            "V05-041": "e6582eb09c606812dd82f2cfd45e13cb582b57825dddfb1be1ca261d930a6b3a",
+            "V05-051": "34670f27b2f26962df4f6ad84e368350c5603b36dc9e6d1b3289db524740baf5",
+            "V05-072": "8bf8426347df6005236004a774b849d65ca026d5722feff14ae22b5a366ccbbd",
+            "V05-092": "07958094a76b2e5591a208e43de04a95cdfe829fd258d802bf7ba8bebc9e353a",
+            "V05-101": "beb15562af0c7fca186c7ec84c4126a2b9f03fc4a2dcb0a97b996e64c9e57bec",
+            "V05-102": "d7f146555b18d375ed1513a2085fe37aa18948cb58ce6bad5049c96cfd5f7a0d",
+            "V06-111": "a0ff63bebf548188fda3f6be26cf72cef4302dc5b37e78ad86ced07b26b32e27",
+            "V07-011": "f5c46b92e9d35178ead38c474d0a5695b7e01fa66dc0f784decc812b75fe6180",
+            "V07-012": "3662589dfbebd4a36b8aba6d4ec4485f32e197fe108bfacf2391b3ee6f3ae76c",
+        }
+        src = job["source"]
+        digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (digest != pins.get(slot["scene_id"]) or spec["frames"] != slot["frame_count"]
+                or spec["source_sha256"] != src["sha256"] or job["operation"] != "framed_layers"
+                or ed.get("frame_required") is not True or row.get("camera_movement") != "static"
+                or row.get("transition") != "cut" or job.get("layers")
+                or any(k in job for k in ("diagram_focus","base_motion","embedded_final","subscribe","card_focus"))):
+            raise ValueError("archive layout mismatch")
+        return {"kind":"scan_layout", "brand":native_brand_bindings(manifest),
+                "config":{"scan":spec, "source":{"file_name":Path(src["path"]).name,
+                                                "sha256":src["sha256"]}}}
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
