@@ -973,7 +973,14 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
             except (ValueError,TypeError) as exc:
                 reason.append(str(exc))
             compiled["camera_policy"] = "cinematic"
-            if "reconstruction_label" in job:
+            if sid in UHD_LAYOUTS or job.get("approved_uhd_layout"):
+                try:
+                    compiled["_approved_reconstruction_label"] = approved_uhd_layout(notes, slot, job)
+                    if notes["camera_alternatives_v46"].get("release_allowed") is not True:
+                        reason.append("UHD layout editorial release pending")
+                except (KeyError, TypeError, ValueError) as exc:
+                    reason.append("invalid UHD layout: " + str(exc))
+            elif "reconstruction_label" in job:
                 try:
                     compiled["_approved_reconstruction_label"] = reconstruction_label(job, slot, brand)
                     if job["reconstruction_label"].get("approved") is not True:
@@ -1844,6 +1851,46 @@ def camera_policy(entry, path):
     return policy
 
 
+# Pin approved geometry, source hashes, captions and adjustments together.
+UHD_LAYOUTS = {
+    "V04-032": "4b848bd9954fe49eaec6c72e9dc139d811b34fa67dded73c09dc98197fe16155",
+    "V05-031": "14e0072f3795699d731bcf37d7b8679e5675066df845ed82271d2fc803f4d104",
+    "V06-081": "2719fa6cd86360ff868b5ad92a2acc62be40c3628b985dffd38b2a5458361b26",
+    "V07-041": "65c5b3301e90a0e5b0f8888c252ed04fddabe56e246d76114102f5660fc3b0dc",
+    "V07-051": "7a00dee4575afcac2a99d59ea27335c2d10694ffe737d6bfa3409a5595f8731e",
+}
+
+
+def approved_uhd_layout(notes, slot, job):
+    sid = slot["scene_id"]
+    group = notes["camera_alternatives_v46"]
+    spec = group["scenes"][sid]
+    font = group["font"]
+    payload = json.dumps([sid, spec], sort_keys=True, separators=(",", ":"))
+    if (hashlib.sha256(payload.encode()).hexdigest() != UHD_LAYOUTS[sid]
+            or group["status"] != "USER_APPROVED_UHD_CAMERA_AND_LABELS"
+            or group["output_size"] != [3840, 2160] or group["fps"] != 30
+            or job.get("approved_uhd_layout") is not True
+            or spec["frame_count"] != slot["frame_count"]
+            or spec["source_sha256"] != job["source"]["sha256"]
+            or any(spec[k] != job[k] for k in ("camera_movement", "camera_zoom"))
+            or font != notes["brand"]["files"]["Raleway_700Bold.ttf"]
+            or font["sha256"] != "dc26a12a68cb78a83d13dcea38848af687b6d0260fa2df7ace13381508516ae1"):
+        raise ValueError("UHD layout binding mismatch")
+    return dict(spec, font=font, font_sha256=font["sha256"])
+
+
+def uhd_adjustment(layout):
+    adjustment = layout["adjustment"]
+    if not adjustment:
+        return ""
+    if "blur_sigma" in adjustment:
+        return ("split[paper][detail];[detail]crop=320:84:954:764,gblur=sigma=6[soft];"
+                "[paper][soft]overlay=954:764,")
+    return ("split[plant][roots];[roots]eq=gamma=1.26[light];"
+            "[plant][light]blend=all_expr='A+(B-A)*clip((Y-790)/85,0,1)*clip((1160-Y)/95,0,1)',")
+
+
 def reconstruction_label(job, slot, brand):
     label = job["reconstruction_label"]
     font = brand["files"]["Raleway_700Bold.ttf"]
@@ -1864,6 +1911,11 @@ def reconstruction_filter(label, assets_dir, folder_id):
     if (not path or file_fingerprint(path)["sha256"] != label["font_sha256"]
             or not re.fullmatch(r"[A-Za-z0-9_./ -]+", str(path))):
         raise ValueError("original reconstruction font unavailable")
+    if "labels" in label:
+        return ",".join(
+            f"drawtext=fontfile={path}:text='{line['text']}':expansion=none:fontsize={line['size']}:"
+            f"fontcolor=0xCAA65C:x=222:y={line['y']}:box=1:boxcolor=0x222222@0.94:boxborderw=18"
+            for line in label["labels"])
     lines = [(label["caption"], 54, 180)]
     if label["title"]:
         lines = [(label["title"], 70, 180), (label["caption"], 54, 288)]
@@ -2181,6 +2233,9 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     if label_filter:
         if not camera:
             raise ValueError("missing approved camera")
+        layout = entry["_approved_reconstruction_label"]
+        if "labels" in layout:
+            camera = uhd_adjustment(layout) + camera
         camera += "," + label_filter
     print(f"[CAMERA] Scene {idx}: {policy}; filter={'cinematic' if camera else 'fit without crop'}", flush=True)
     # Never repeat source motion unless explicitly requested.
