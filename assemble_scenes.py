@@ -1335,6 +1335,9 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V01-012": "0bb94d308a9d308fb53eb185710a99f914fa6b10c12b20505db94fbb2747cdc3",
+            "V02-082": "cb79a9d88680f7cea2dd76f0a2464df88906bb0189049667482032abd2e67b51",
+            "V05-071": "02b44f8e655f5e22baa2f966e120cef0379139580ca3a26482dd59a95e72c86d",
             "V04-051": "c9daafd56ed696464757bf63eb27ab72af006e03234af023b32243face98dce7",
             "V05-011": "d3dc090d8191f2ed5a5dd509943efe2db56dc5f476acb4feda8393e3dc775ec5",
             "V05-022": "de59179dd06de054bbd9e3d9e4a08272028d736571572aabf229aebff0aa86e3",
