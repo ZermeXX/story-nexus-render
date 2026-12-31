@@ -986,10 +986,14 @@ def approved_static_layers(manifest, ed, slot, row, job):
             marks=sync.get("sample_ranges")
             master=manifest["production_notes"]["master_wav"]
             rate=slot["sample_rate"]
-            if (spec.get("layout") not in ("captioned_panels","compact_panels","symbol_pairs")
+            embedded=spec.get("layout") in ("cards","checklist")
+            inactive=sync.get("inactive_panels",[])
+            if (not isinstance(inactive,list) or (inactive and not checklist)
+                    or (embedded and (spec.get("brand_d") is not True or external))
+                    or (not embedded and spec.get("layout") not in ("captioned_panels","compact_panels","symbol_pairs"))
                     or rate!=master["sample_rate"]
                     or sync.get("master_sha256")!=master["sha256"]
-                    or not isinstance(marks,list) or len(marks)!=len(boxes)):
+                    or not isinstance(marks,list) or not marks or len(marks)+len(inactive)!=len(boxes)):
                 raise ValueError("invalid panel speech binding")
             windows=[]
             cursor=slot["start_sample"]
@@ -1005,10 +1009,12 @@ def approved_static_layers(manifest, ed, slot, row, job):
                 cursor=mark[1]
             # Map chronological speech cues to the original fixed visual regions.
             order=sync.get("panel_order",list(range(1,len(boxes)+1)))
-            if (not isinstance(order,list) or any(type(k)!=int for k in order)
-                    or sorted(order)!=list(range(1,len(boxes)+1))):
+            if (not isinstance(order,list) or len(order)!=len(windows)
+                    or any(type(k)!=int for k in order+inactive)
+                    or sorted(order+inactive)!=list(range(1,len(boxes)+1))):
                 raise ValueError("invalid speech panel order")
-            by_panel=[None]*len(boxes)
+            # Empty intervals keep explicitly inactive rows visible without emphasis.
+            by_panel=[(0,0)]*len(boxes)
             for panel,window in zip(order,windows):
                 by_panel[panel-1]=window
             config["speech_windows"]=by_panel
