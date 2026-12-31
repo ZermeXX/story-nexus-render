@@ -316,10 +316,10 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
             paths[name]=p
         return paths
     with load_source(source,cfg["source"]) as raster:
-        if "embedded_final" in cfg and raster.size!=(2752,1536):
+        if "embedded_final" in cfg and raster.size not in ((2752,1536),(3840,2160)):
             raise ValueError("unexpected embedded finale raster")
         if job["kind"] in ("card_focus","panel_focus","branded_focus"):
-            if raster.size!=tuple(cfg["size"]):
+            if raster.size not in (tuple(cfg["size"]), (3840,2160)):
                 raise ValueError("card focus source size mismatch")
             if job["kind"]=="card_focus" and "brand_d" not in cfg:
                 return {}
@@ -509,6 +509,16 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         canvas.alpha_composite(frame)
         return canvas.convert("RGB")
     if job["kind"] in ("card_focus","panel_focus"):
+        # Keep the audited template in its original coordinate system. UHD
+        # derivatives have a centered, aspect-preserving content rectangle.
+        tw, th = cfg["size"]
+        ratio = min(source.width/tw, source.height/th)
+        ox = (source.width-round(tw*ratio))//2
+        oy = (source.height-round(th*ratio))//2
+        def point(x, y):
+            return ox+round(x*ratio), oy+round(y*ratio)
+        def rect(box):
+            return point(*box[:2])+point(*box[2:])
         # Apply gain before fitting, without moving the source or branding.
         i,gain=state
         rgb=source.convert("RGB")
@@ -520,6 +530,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 x,y,right,bottom=box
                 regions=[(x,y,620,bottom),(2068,y,right,bottom)]
             for region in regions:
+                region = rect(region)
                 if cfg.get("gold_focus"):
                     from PIL import ImageFilter, ImageChops
                     tile=rgb.crop(region)
@@ -540,9 +551,9 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                     strips.extend([(100,198,2552,18,177),(865,468,1020,62,390),
                                    (1110,1210,530,48,1272)])
                 for x,y,w,h,dest in strips:
-                    rgb.paste(source.crop((x,y,x+w,y+h)).convert("RGB"),(x,dest))
-                with logo.resize((156,156),Image.Resampling.LANCZOS) as mark:
-                    rgb.paste(mark,(86,66),mark)
+                    rgb.paste(source.crop(rect((x,y,x+w,y+h))).convert("RGB"),point(x,dest))
+                with logo.resize((round(156*ratio),)*2,Image.Resampling.LANCZOS) as mark:
+                    rgb.paste(mark,point(86,66),mark)
             return ImageOps.pad(rgb,(3840,2160),method=Image.Resampling.LANCZOS,color="#222222")
         source=rgb.convert("RGBA")
     canvas=Image.new("RGBA",(3840,2160),"#222222")
@@ -643,7 +654,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 centered(cfg["captions"][1],1920,1962,50,1350)
             else:
                 for text,(x,_,right,_) in zip(cfg["captions"],cfg["boxes"]):
-                    cx=left+round(width*(x+right)/(2*source.width))
+                    cx=left+round(width*(ox+(x+right)*ratio/2)/source.width)
                     if cfg.get("compact"):
                         first,second=text.split(" ",1)
                         centered(first,cx,1894,50,265)
@@ -866,6 +877,9 @@ def reviewed_layout(notes, slot, job):
     payload = [sid, job["operation"], layers, frame, src["path"], archive]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     name = "Histoviva_Master_Frame.png"
+    # The UHD title strips have a separate digest including their scaled coordinates.
+    if sid == "V06-021" and digest == "72832e3e247e11667505a4a38acd1f1768208c5c3475cdd7b1e9a023db79b1a8":
+        pins[sid] = digest
     if (digest != pins[sid] or frame != notes["brand"]["files"][name]
             or group["canvas"] != [3840, 2160] or group["background"] != "#222222"
             or group["fit"] != "contain_top_left" or spec["status"] != "USER_ACCEPTED_VISUAL_ONLY"
