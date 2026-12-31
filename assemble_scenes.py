@@ -385,6 +385,13 @@ def native_states(job, frames):
     if job["kind"] in ("card_focus","panel_focus","branded_focus"):
         if frames!=job["config"]["frames"]:
             raise ValueError("card focus slot mismatch")
+        if "speech_windows" in job["config"]:
+            states=[(-1,0)]*frames
+            for i,(start,end) in enumerate(job["config"]["speech_windows"]):
+                for k in range(start,end):
+                    t=min(k-start+1,end-k,6)/6
+                    states[k]=(i,round(15*t*t*(3-2*t)))
+            return states
         states=[]
         count=len(job["config"]["boxes"])
         for i in range(count):
@@ -974,6 +981,28 @@ def approved_static_layers(manifest, ed, slot, row, job):
             previous=box[2]
         config={"source":{"file_name":Path(src["path"]).name,"sha256":src["sha256"]},
                 "size":size,"boxes":boxes,"frames":slot["frame_count"]}
+        if "speech_sync" in spec:
+            sync=_record(spec["speech_sync"])
+            marks=sync.get("sample_ranges")
+            master=manifest["production_notes"]["master_wav"]
+            rate=slot["sample_rate"]
+            if (spec.get("layout")!="captioned_panels" or rate!=master["sample_rate"]
+                    or sync.get("master_sha256")!=master["sha256"]
+                    or not isinstance(marks,list) or len(marks)!=len(boxes)):
+                raise ValueError("invalid panel speech binding")
+            windows=[]
+            cursor=slot["start_sample"]
+            # Quantize absolute sample positions once, then subtract the slot origin.
+            for mark in marks:
+                if (not isinstance(mark,list) or len(mark)!=2 or any(type(v)!=int for v in mark)
+                        or not cursor<=mark[0]<mark[1]<=slot["end_sample"]):
+                    raise ValueError("invalid panel speech samples")
+                start,end=(_nearest(v*30,rate)-slot["frame_start"] for v in mark)
+                if not 0<=start<end<=slot["frame_count"]:
+                    raise ValueError("invalid panel speech frames")
+                windows.append((start,end))
+                cursor=mark[1]
+            config["speech_windows"]=windows
         if "brand_d" in spec:
             decision=_record(ed.get("branding_decision"))
             name="Histoviva_Logo_01_Dark_Gold_Transparent.png"
