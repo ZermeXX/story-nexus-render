@@ -1278,6 +1278,14 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
+            "V06-061": "ca9843d9910ac5ce201ba95a6343f71db9a1c42c8d2db6aa25c2106bdc678880",
+            "V06-071": "46f9f6147b4d9eb7e9c4c98cbf3753d8db02d116de3d1eacb49f5447ca72650e",
+            "V06-082": "e9f72890ef1fb748c18f500d2c31215d53b1ab78c8eac94ad22d6e1d80d6142c",
+            "V06-102": "b16cacb4fdaedb5d7f49d0e1044bc6539e16b505e0579d1aaed640f812ecc0e0",
+            "V06-121": "1af7cda5a5c098b0cfc96753964d3bd041990c895bf45b793d14766d3eab5e25",
+            "V06-122": "dec63726fba6afa42f875c1cedbfe455a000ad5b4c6e58db75ea3bc02ae7343d",
+            "V06-132": "9e890f4161cc8e45491b8b9c5ddd2037c275798e58b3d491a389c97cc050eeba",
+            "V07-042": "f343220add7d105787f5800092145e6e74660e3e26f19271ab7860693cad3f10",
             "V01-032": "28f2707c946bb8617d1a960e6e225556224a2317e8eae272ba639299d9423c8d",
             "V01-041": "e78182d9c7d232b9d8a6c471a7a43c7135c77f07217ed22d6ca900766d61a81b",
             "V02-022": "0c2d0d4992ce7cf01b16430f1a1345971b6db1a1ca31c3cff04661bd9176a4ea",
