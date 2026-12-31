@@ -973,6 +973,13 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
             except (ValueError,TypeError) as exc:
                 reason.append(str(exc))
             compiled["camera_policy"] = "cinematic"
+            if "reconstruction_label" in job:
+                try:
+                    compiled["_approved_reconstruction_label"] = reconstruction_label(job, slot, brand)
+                    if job["reconstruction_label"].get("approved") is not True:
+                        reason.append("reconstruction label approval pending")
+                except (KeyError, TypeError, ValueError) as exc:
+                    reason.append("invalid reconstruction label: " + str(exc))
         elif op in ("evidence", "infographic", "map"):
             try:
                 if op != _record(ed.get("motion")).get("mode"):
@@ -1771,6 +1778,7 @@ def seg_cache_key(entry, vid, voice, ambient, w, h, fps, preset, crf, lt_on, dur
         "ver": CACHE_SCHEMA,
         "renderer": file_fingerprint(__file__),
         "native_recipe": entry.get("_approved_native_recipe"),
+        "reconstruction_label": entry.get("_approved_reconstruction_label"),
         "vid": file_fingerprint(vid),
         "voice": file_fingerprint(voice),
         "ambient": file_fingerprint(ambient),
@@ -1834,6 +1842,35 @@ def camera_policy(entry, path):
     if policy not in ("native", "cinematic"):
         raise ValueError("Unsupported camera_policy: " + policy)
     return policy
+
+
+def reconstruction_label(job, slot, brand):
+    label = job["reconstruction_label"]
+    font = brand["files"]["Raleway_700Bold.ttf"]
+    if (job["frame_required"] is not False or label["frames"] != slot["frame_count"]
+            or label["font_sha256"] != font["sha256"]
+            or font["sha256"] != "dc26a12a68cb78a83d13dcea38848af687b6d0260fa2df7ace13381508516ae1"
+            or not re.fullmatch(r"Illustrative (?:historical )?reconstruction", label["caption"])
+            or label["caption"] not in job["individual_instruction"]
+            or (label["title"] and (not re.fullmatch(r"[A-Za-z ]{1,32}", label["title"])
+                                     or label["title"] not in job["individual_instruction"]))):
+        raise ValueError("unverified caption, slot or font")
+    return dict(label, font=font)
+
+
+def reconstruction_filter(label, assets_dir, folder_id):
+    font = label["font"]
+    path = resolve_asset(font["path"], assets_dir, folder_id)
+    if (not path or file_fingerprint(path)["sha256"] != label["font_sha256"]
+            or not re.fullmatch(r"[A-Za-z0-9_./ -]+", str(path))):
+        raise ValueError("original reconstruction font unavailable")
+    lines = [(label["caption"], 54, 180)]
+    if label["title"]:
+        lines = [(label["title"], 70, 180), (label["caption"], 54, 288)]
+    return ",".join(
+        f"drawtext=fontfile='{path}':text='{text}':expansion=none:fontsize={size}:"
+        f"fontcolor=0xCAA65C:x=222:y={y}:box=1:boxcolor=0x222222@0.94:boxborderw=22"
+        for text, size, y in lines)
 
 
 def cinematic_camera_filter(entry, w, h, fps, dur):
@@ -2074,6 +2111,12 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     verify_static_source(entry,vid)
     if "_approved_native_recipe" in entry and "_approved_static_source" in entry:
         native_recipe_assets(entry["_approved_native_recipe"],vid,assets_dir,folder_id)
+    label_filter = None
+    if "_approved_reconstruction_label" in entry:
+        if ("_approved_static_source" not in entry or (w,h,fps) != (3840,2160,30)
+                or camera_policy(entry, vid) != "cinematic"):
+            raise ValueError("invalid reconstruction context")
+        label_filter = reconstruction_filter(entry["_approved_reconstruction_label"], assets_dir, folder_id)
     key = seg_cache_key(entry, vid, voice, ambient, w, h, fps, preset, crf, lt_on, dur, maxrate_mbps, lt_cfg, bufsize_mbps)
     cta = entry.get("cta_config") or {}
     cta_on = cta.get("enabled") is True and cta.get("style") == "subscribe_bell"
@@ -2135,6 +2178,10 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
 
     policy = camera_policy(entry, vid)
     camera = cinematic_camera_filter(entry, w, h, fps, dur) if policy == "cinematic" else None
+    if label_filter:
+        if not camera:
+            raise ValueError("missing approved camera")
+        camera += "," + label_filter
     print(f"[CAMERA] Scene {idx}: {policy}; filter={'cinematic' if camera else 'fit without crop'}", flush=True)
     # Never repeat source motion unless explicitly requested.
     mode = sync["mode"]
@@ -2359,7 +2406,7 @@ def main():
         or os.environ.get("GDRIVE_FOLDER_ID", "")
     ).strip()
 
-    if any(any(k in e for k in ("_approved_slot","_approved_asset_sha256","_approved_native_recipe","_approved_static_source")) for e in entries):
+    if any(any(k in e for k in ("_approved_reconstruction_label","_approved_slot","_approved_asset_sha256","_approved_native_recipe","_approved_static_source")) for e in entries):
         raise ValueError("[APPROVED TIMELINE] reserved internal renderer field")
     slots = read_approved_scene_boundaries(manifest, fps)
     if "programmatic_policy" in _record(manifest.get("production_notes")) and (slots is None or fps != 30):
