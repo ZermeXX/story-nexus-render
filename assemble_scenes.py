@@ -679,7 +679,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 if selected:
                     for y in (1112,1482):
                         d.line((a+8,y,b-8,y),fill=gold,width=8)
-        side = mode in ("labels","stars","leaves","pools")
+        side = mode in ("labels","stars","leaves","pools","rosettes")
         def smooth(v):
             v = max(0, min(1, v))
             return v*v*(3-2*v)
@@ -706,6 +706,10 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             if mode == "leaves":
                 boxes = [(0.16,0.13,0.84,0.55),(0.12,0.08,0.88,0.71)]
                 box = tuple(a+(b-a)*smooth((t-0.43)/0.14) for a,b in zip(*boxes))
+            elif mode == "rosettes":
+                # Keep the complete foldout visible beside the middle-row detail.
+                left = 0.12 + 0.40*ease
+                box = (left, 0.345, left+0.46, 0.685)
             elif mode == "stars":
                 y = 0.05 + 0.55*ease
                 box = (0.02,y,0.48,y+0.31)
@@ -1361,6 +1365,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V05-081": "3a1a79e90df198ae7bd46efc1b6b778590a908572810e18e9fcd45db6fe6160b",
+            "V05-082": "53c961deb7f18abd1fb416fcb54ed35a6dded2845c143b2623dda45076d65e22",
             "V04-021": "8317f68ee20740a094fa6139a9c51a9b02c22387f032c5b46912cda6d52a722d",
             "V01-012": "0bb94d308a9d308fb53eb185710a99f914fa6b10c12b20505db94fbb2747cdc3",
             "V02-082": "cb79a9d88680f7cea2dd76f0a2464df88906bb0189049667482032abd2e67b51",
