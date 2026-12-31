@@ -709,6 +709,71 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             lut = [round(v+0.45*max(0, min(v-44, 210-v))) for v in range(256)]
             source = source.point(lut*3+list(range(256)))
         with source.crop(box) as diagram:
+            refinement = spec.get("refinement")
+            if refinement == "decay":
+                # Use the source margin as a neutral field under the analytic plot.
+                field = source.crop((20, 400, 240, 2300)).resize((1, 1)).getpixel((0, 0))
+                diagram.paste(field, (0, 0, *diagram.size))
+                plot = ImageDraw.Draw(diagram)
+                face = ImageFont.truetype(str(font_path), 88)
+                x0, y0, step, height = 580, 2150, 840, 1880
+                for k in range(5):
+                    x = x0 + k*step
+                    plot.line((x, y0-height, x, y0), fill="#454545", width=5)
+                    plot.text((x, y0+110), str(k), font=face, anchor="mm", fill=white)
+                for pct in (0, 25, 50, 75, 100):
+                    y = y0 - height*pct//100
+                    plot.line((x0, y, x0+4*step, y), fill="#555555", width=5)
+                    plot.text((x0-60, y), str(pct)+"%", font=face, anchor="rm", fill=white)
+                curve = [(x0+k, y0-round(height*2**(-k/step))) for k in range(4*step+1)]
+                plot.line(curve, fill=gold, width=16, joint="curve")
+            elif refinement == "paper":
+                # Intersect row and column extents of the paper, retaining dark folds.
+                from PIL import ImageFilter
+                small = diagram.convert("L").resize((diagram.width//2, diagram.height//2))
+                binary = small.point(lambda v: 255 if v > 165 else 0)
+                # Shadows between sheets can be darker than the outer guides.
+                core = (round(small.width*.19), round(small.height*.29),
+                        round(small.width*.81), round(small.height*.84))
+                binary.paste(small.crop(core).point(lambda v: 255 if v > 58 else 0), core)
+                masks = []
+                for plane in (binary, binary.transpose(Image.Transpose.TRANSPOSE)):
+                    matte = Image.new("L", plane.size)
+                    brush = ImageDraw.Draw(matte)
+                    for y in range(plane.height):
+                        span = plane.crop((0,y,plane.width,y+1)).getbbox()
+                        if span:
+                            brush.line((span[0],y,span[2]-1,y), fill=255)
+                    masks.append(matte)
+                from PIL import ImageChops
+                matte = ImageChops.darker(masks[0], masks[1].transpose(Image.Transpose.TRANSPOSE))
+                # Suppress only the leader strokes crossing the paper in this pinned JPG.
+                # Coordinates are relative to a 480 x 363 inspection window.
+                scale = diagram.height / 363
+                def paper_xy(x, y):
+                    return (round(diagram.width/2 + (x-240)*scale), round(y*scale))
+                for ax, ay, bx, by in ((84,59,108,59),(335,61,396,61),
+                                       (78,211,88,221),(74,284,129,284),
+                                       (352,284,407,284),(280,274,319,313),(305,274,344,313)):
+                    p, q = paper_xy(ax, ay), paper_xy(bx, by)
+                    bounds = (p[0]-26,p[1]-26,q[0]+26,q[1]+26)
+                    strip = diagram.crop(bounds)
+                    # Lift dark strokes only where both adjacent samples are lighter.
+                    dx, dy = (18,-18) if by != ay else (0,22)
+                    lo = ImageChops.offset(strip, dx, dy)
+                    hi = ImageChops.offset(strip, -dx, -dy)
+                    filtered = ImageChops.lighter(strip, ImageChops.darker(lo, hi))
+                    stroke = Image.new("L", strip.size)
+                    ImageDraw.Draw(stroke).line((26,26,strip.width-26,strip.height-26),fill=255,width=39)
+                    diagram.paste(filtered, bounds, stroke)
+                matte = matte.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9))
+                diagram.putalpha(matte.resize(diagram.size).filter(ImageFilter.GaussianBlur(1.6)))
+            elif refinement == "padding":
+                # Scale the lettering as one unit inside the unchanged fourth card.
+                x, y = 2924-box[0], 980-box[1]
+                lettering = diagram.crop((x,y,x+674,y+270))
+                diagram.paste(lettering.getpixel((3,3)), (x,y,x+674,y+270))
+                diagram.paste(lettering.resize((594,238), Image.Resampling.LANCZOS), (x+40,y+16))
             if spec.get("pullback_percent"):
                 t = gain / (spec["frames"] - 1)
                 scale = (1 + spec["pullback_percent"] / 100 * (1-t*t*(3-2*t))) ** -1
@@ -726,7 +791,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 diagram.paste(ImageEnhance.Contrast(botanical).enhance(.62), (left, 0))
             if gain and active >= 0:
                 region = pixels(spec["regions"][active])
-                tile = source.crop(region) if not spec.get("checklist") else diagram.crop(
+                tile = source.crop(region) if not (refinement or spec.get("checklist")) else diagram.crop(
                     (region[0]-box[0], region[1]-box[1], region[2]-box[0], region[3]-box[1]))
                 with tile:
                     bright = ImageEnhance.Brightness(tile).enhance(1+gain/40)
@@ -1297,8 +1362,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
-            "V03-022": "6c2da41140dc6c016dc9967f2d4f14ee428b50173b1fe5b5f58891bab0ef1051",
-            "V03-072": "aa8531812a57aaaef763dcf276b125b15b254fa982f7f7722aecc9769927ce9e",
+            "V03-022": "43d4c06add948e77856061a5e09b2a53b1b9867b82e71d2814488bdd86c563ca",
+            "V03-072": "c72df679e9468bb2f5c6707b57b7ed8d7e661cbb159e3b518759822699271a1c",
             "V01-051": "32bf25496be6e1a662addbe210f4d00441cbb740c9f54fd2952cac35e907348a",
             "V04-052": "bdefb43c9db5d614b689d904dcf9f87dd9d68b470900b5c5f38f09da2623e434",
             "V04-071": "18d61fdcd8e3f600a2b5d1e63db9e9fb4a85171a6a041ef912d70359c82d5cee",
@@ -1307,7 +1372,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
             "V06-061": "ca9843d9910ac5ce201ba95a6343f71db9a1c42c8d2db6aa25c2106bdc678880",
             "V06-071": "46f9f6147b4d9eb7e9c4c98cbf3753d8db02d116de3d1eacb49f5447ca72650e",
             "V06-082": "e9f72890ef1fb748c18f500d2c31215d53b1ab78c8eac94ad22d6e1d80d6142c",
-            "V06-102": "b16cacb4fdaedb5d7f49d0e1044bc6539e16b505e0579d1aaed640f812ecc0e0",
+            "V06-102": "abdb979dafadb05cc4f654f2a79f7457f3398704a3eddc0a9a525c98ca8355f8",
             "V06-121": "1af7cda5a5c098b0cfc96753964d3bd041990c895bf45b793d14766d3eab5e25",
             "V06-122": "dec63726fba6afa42f875c1cedbfe455a000ad5b4c6e58db75ea3bc02ae7343d",
             "V06-132": "9e890f4161cc8e45491b8b9c5ddd2037c275798e58b3d491a389c97cc050eeba",
