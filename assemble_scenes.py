@@ -394,6 +394,17 @@ def native_recipe_assets(job, source, assets_dir, folder_id):
 
 def native_states(job, frames):
     """Frame-indexed finite state changes. No local duration rounding."""
+    if job["kind"] == "diagram_focus":
+        spec = job["config"]["diagram"]
+        if frames != spec["frames"]:
+            raise ValueError("diagram duration mismatch")
+        states = []
+        for i, (start, stop) in enumerate(zip(spec["edges"], spec["edges"][1:])):
+            for k in range(start, stop):
+                t = min(k-start, stop-1-k, 10)/10
+                gain = round(12*t*t*(3-2*t))
+                states.append((i if gain else -1, gain))
+        return states
     if job["kind"] == "reviewed_layout":
         if frames != job["config"]["frames"]:
             raise ValueError("reviewed slot mismatch")
@@ -588,7 +599,37 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         pos=(x+(w-fit.width)//2,y+(h-fit.height)//2)
         canvas.alpha_composite(fit,pos)
         return (*pos,fit.width,fit.height)
-    if "embedded_final" in cfg:
+    if job["kind"] == "diagram_focus":
+        from PIL import ImageEnhance
+        spec = cfg["diagram"]
+        active, gain = state
+
+        def pixels(box):
+            return tuple(round(v*(source.width if k%2 == 0 else source.height)/100)
+                         for k, v in enumerate(box))
+
+        box = pixels(spec["box"])
+        with source.crop(box) as diagram:
+            if gain:
+                region = pixels(spec["regions"][active])
+                with source.crop(region) as tile:
+                    bright = ImageEnhance.Brightness(tile).enhance(1+gain/40)
+                    mask = tile.convert("L").point(lambda v: max(0, min(255, (v-52)*6, (228-v)*4)))
+                    diagram.paste(bright, (region[0]-box[0], region[1]-box[1]), mask)
+            paste(diagram, (230, 390, 3380, 1360))
+        titles = spec["titles"]
+        width = 3000//len(titles)
+        for k, text in enumerate(titles):
+            font = ImageFont.truetype(str(font_path), 80)
+            center = 420+(k+0.5)*width if len(titles)>1 else 1920
+            d.text((center, 292), text, anchor="mm", fill=gold, font=font)
+        if spec["badge"]:
+            label(spec["badge"], 2730, 125, 900, 95, 56, gold)
+        if spec["footer"]:
+            label(spec["footer"], 300, 1760, 3240, 120, 66, gold)
+        if spec["note"]:
+            label(spec["note"], 300, 1890, 3240, 95, 52, white)
+    elif "embedded_final" in cfg:
         # The verified JPG already contains its frame, lettering and logo.
         canvas=ImageOps.pad(source.convert("RGBA"),(3840,2160),
                             method=Image.Resampling.LANCZOS,color="#222222")
@@ -600,7 +641,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             with Image.open(paths["subscribe_frames"]/f"frame_{state:06d}.png") as overlay:
                 paste(overlay.convert("RGBA"),tuple(cfg["subscribe"]["box"]))
         return canvas.convert("RGB")
-    if job["kind"]=="branded_focus":
+    elif job["kind"]=="branded_focus":
         # The verified JPG is a reference only. Never composite its baked type.
         layout=cfg["typeset"]
         active,gain=state
@@ -1018,6 +1059,8 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
         elif op in ("framed_layers","branding"):
             try:
                 recipe=approved_static_layers(manifest, ed, slot, row, job)
+                if recipe["kind"] == "diagram_focus" and job.get("diagram_focus_approved") is not True:
+                    reason.append("diagram focus pending visual approval")
                 if op=="branding":
                     recipe["config"]["subscribe"]=approved_subscribe(brand,slot,job)
                 compiled["_approved_native_recipe"] = recipe
@@ -1102,6 +1145,30 @@ def approved_subscribe(brand,slot,job):
 
 def approved_static_layers(manifest, ed, slot, row, job):
     """Explicit clean base with timed original PNG overlays; no flattening or inferred masks."""
+    if "diagram_focus" in job:
+        spec = job["diagram_focus"]
+        pins = {
+            "V03-061": "a38fde7f4f5882fd4f83c2c897d0cb6eace564a046b4164cadf9a13a234f97dc",
+            "V03-082": "2ca91f32a8152d7f592a2fd4fdf77237807cecfd79bd55e10ab5d35ac781a02d",
+            "V04-041": "ef6bbedfe868a25442c730da45199283f57e4425fb8535ff7f9f170f0e9f842d",
+            "V04-062": "0b6e3fc90d0d62caff34a81f073b4f061918a9469c91299c680d24490844b8e9",
+            "V04-082": "e365312a3c6ba5b3ecaed6b982a23f825d913af7edc51f34d88c7f3e8c4bcafc",
+            "V04-091": "2604b92f63c4ebe7602adbca89a10b489fe1448cdce32fe08a7e9b22ac3cbc67",
+            "V04-101": "aa9d708c8494b7362715a68e1a0ed3398e5821e22e4d8b39e90a426c766f66c3",
+            "V06-022": "69bfbe28761e0703a8cd49f921cf1423f3e897e45175ee9938d893eea8ecb8d2",
+            "V06-032": "331329b94a57b1b9c12a4ab815605f433e5a1978c987918eb486b14b88e04d17",
+        }
+        src = job["source"]
+        digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (digest != pins.get(slot["scene_id"]) or spec["frames"] != slot["frame_count"]
+                or spec["source_sha256"] != src["sha256"] or job["operation"] != "framed_layers"
+                or ed.get("frame_required") is not True or row.get("camera_movement") != "static"
+                or row.get("transition") != "cut" or job.get("layers")
+                or any(k in job for k in ("base_motion", "embedded_final", "subscribe", "card_focus"))):
+            raise ValueError("diagram profile mismatch")
+        return {"kind":"diagram_focus", "brand":native_brand_bindings(manifest),
+                "config":{"diagram":spec, "source":{"file_name":Path(src["path"]).name,
+                                                   "sha256":src["sha256"]}}}
     if "embedded_final" in job:
         spec=_record(job["embedded_final"])
         mode=spec.get("mode")
