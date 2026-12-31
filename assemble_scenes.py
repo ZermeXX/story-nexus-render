@@ -397,8 +397,28 @@ def native_states(job, frames):
     if job["kind"] == "reviewed_layout":
         if frames != job["config"]["frames"]:
             raise ValueError("reviewed slot mismatch")
-        return [tuple(i for i, z in enumerate(job["config"]["layers"])
-                      if z["first_frame"] <= k < z["end_frame_exclusive"]) for k in range(frames)]
+        cfg = job["config"]
+        motion = cfg.get("layout_motion", {})
+
+        def ease(t):
+            t = min(1.0, max(0.0, t))
+            return t*t*(3-2*t)
+
+        def layout_state(k):
+            zoom = 1.0
+            if motion.get("mode") == "macro":
+                zoom += 0.03 * ease(k / motion["last_motion_frame"])
+            visible = []
+            for i, layer in enumerate(cfg["layers"]):
+                start = layer["first_frame"]
+                if start <= k < layer["end_frame_exclusive"]:
+                    opacity = 255
+                    if start and motion.get("mode") == "reveal":
+                        opacity = round(255 * ease((k-start+1) / motion["fade_frames"]))
+                    visible.append((i, opacity))
+            return zoom, tuple(visible)
+
+        return [layout_state(k) for k in range(frames)]
     if job["kind"] in ("card_focus","panel_focus","branded_focus"):
         if frames!=job["config"]["frames"]:
             raise ValueError("card focus slot mismatch")
@@ -466,7 +486,8 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     cfg=job["config"]
     if job["kind"] == "reviewed_layout":
         canvas = Image.new("RGBA", (3840, 2160), "#222222")
-        for i in state:
+        zoom, visible = state
+        for i, opacity in visible:
             z = cfg["layers"][i]
             raster = source if z["drive_id"] == cfg["source"]["drive_id"] else paths["archive_image"]
             x, y, w, h = z["xywh"]
@@ -474,8 +495,17 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             if x+w > raster.width or y+h > raster.height:
                 raise ValueError("reviewed crop outside raster")
             with raster.crop((x, y, x+w, y+h)) as crop:
-                with ImageOps.contain(crop, (width, height), Image.Resampling.LANCZOS) as tile:
-                    canvas.alpha_composite(tile, (left, top))
+                if zoom > 1:
+                    # Fractional sampling keeps the frame fixed and avoids rounded crop steps.
+                    dx, dy = w*(1-1/zoom)/2, h*(1-1/zoom)/2
+                    with crop.resize((width, height), Image.Resampling.LANCZOS,
+                                     box=(dx, dy, w-dx, h-dy)) as tile:
+                        canvas.alpha_composite(tile, (left, top))
+                else:
+                    with ImageOps.contain(crop, (width, height), Image.Resampling.LANCZOS) as tile:
+                        if opacity < 255:
+                            tile.putalpha(tile.getchannel("A").point(lambda v: round(v*opacity/255)))
+                        canvas.alpha_composite(tile, (left, top))
         canvas.alpha_composite(frame)
         return canvas.convert("RGB")
     if job["kind"] in ("card_focus","panel_focus"):
@@ -847,6 +877,14 @@ def reviewed_layout(notes, slot, job):
         raise ValueError("reviewed JPG binding mismatch")
     cfg = {"source": dict(src, file_name=Path(src["path"]).name),
            "layers": layers, "frames": slot["frame_count"]}
+    if "layout_motion" in spec:
+        expected = ({"mode": "reveal", "fade_frames": 12, "curve": "smoothstep"} if archive else
+                    {"mode": "macro", "last_motion_frame": 145, "end_zoom": 1.03, "curve": "smoothstep"})
+        if spec["layout_motion"] != expected:
+            raise ValueError("unexpected reviewed motion or timing")
+        cfg["layout_motion"] = expected
+    elif spec.get("motion_approved") is True:
+        raise ValueError("missing reviewed motion")
     if archive:
         cfg["archive"] = dict(archive, file_name=Path(archive["path"]).name, sha256=layers[0]["sha256"])
     return {"kind": "reviewed_layout", "config": cfg, "brand": {name: frame}}
