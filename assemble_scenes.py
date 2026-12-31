@@ -447,7 +447,18 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 x,y,right,bottom=box
                 regions=[(x,y,620,bottom),(2068,y,right,bottom)]
             for region in regions:
-                rgb.paste(rgb.crop(region).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),region)
+                if cfg.get("gold_focus"):
+                    from PIL import ImageFilter, ImageChops
+                    tile=rgb.crop(region)
+                    # Suppress the construction grid around the paired symbols.
+                    threshold=100 if cfg.get("symbol_pairs") else 54
+                    mask=tile.convert("L").point(lambda v: min(255,max(0,(v-threshold)*6)))
+                    mask=mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(0.6))
+                    mask=mask.point(lambda v:round(v*gain/15))
+                    tint=Image.new("RGB",tile.size,"#CAA65C")
+                    rgb.paste(ImageChops.lighter(tile,tint),region,mask)
+                else:
+                    rgb.paste(rgb.crop(region).point(lambda v: min(255,round(v*(1+gain/100))) if v>55 else v),region)
         if job["kind"]=="card_focus":
             if "brand_d" in cfg:
                 # Copy approved blank strips from the untouched JPG before UHD fit.
@@ -1018,6 +1029,13 @@ def approved_static_layers(manifest, ed, slot, row, job):
             for panel,window in zip(order,windows):
                 by_panel[panel-1]=window
             config["speech_windows"]=by_panel
+        if "focus_variant" in spec:
+            if (spec["focus_variant"]!="B" or not (compact or pairs)
+                    or "speech_windows" not in config or not captioned
+                    or ed.get("focus_approval")!={"variant":"B","approved_by":"user",
+                        "scene_id":slot["scene_id"],"source_sha256":src["sha256"]}):
+                raise ValueError("invalid gold focus approval")
+            config["gold_focus"]=True
         if "brand_d" in spec:
             decision=_record(ed.get("branding_decision"))
             name="Histoviva_Logo_01_Dark_Gold_Transparent.png"
