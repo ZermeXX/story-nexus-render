@@ -420,6 +420,11 @@ def native_states(job, frames):
             raise ValueError("archive slot mismatch")
         if job["config"]["scan"]["mode"] == "labels":
             return [0]*frames
+        if job["config"]["scan"]["mode"] == "eva_excerpt":
+            edges = job["config"]["scan"]["edges"]
+            # Hold one cached state per group with neutral margins.
+            return [a+12 if 12 <= k-a < b-a-12 else 0
+                    for a,b in zip(edges,edges[1:]) for k in range(a,b)]
         return list(range(frames))
     if job["kind"] == "diagram_focus":
         spec = job["config"]["diagram"]
@@ -653,6 +658,27 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         centered("HISTOVIVA", 593, 198, 465, 56, gold)
         centered(spec["badge"], 3100, 198, 1040, 54, gold)
         centered(spec["title"], 1920, 323, 3240, 78, gold)
+        if mode == "eva_excerpt":
+            from PIL import ImageEnhance
+            leaf = scans[0]
+            for idx, cx in enumerate((1120,2720)):
+                left = 538+1600*idx
+                with source.crop((left,302,left+1164,1856)) as panel:
+                    paste(ImageEnhance.Contrast(panel).enhance(1.14), (cx-504,420,1008,1346))
+                centered(spec["labels"][idx],cx,1830,1400,62,gold)
+            fit_scan(leaf,1120,1093,840,1160,1)
+            with leaf.crop(tuple(spec["crop"])) as excerpt:
+                paste(excerpt.convert("RGBA"),(2300,739,840,354))
+            centered("EVA",2720,1280,800,56,gold)
+            edges = spec["edges"]
+            for idx, word in enumerate(spec["words"]):
+                start, stop = edges[idx:idx+2]
+                selected = state != 0 and start <= state < stop
+                a,b = [2300+round(840*v/spec["cuts"][-1]) for v in spec["cuts"][idx:idx+2]]
+                centered(word,(a+b)//2,1410,b-a,76,gold if selected else white)
+                if selected:
+                    for y in (1112,1482):
+                        d.line((a+8,y,b-8,y),fill=gold,width=8)
         side = mode in ("labels","stars","leaves","pools")
         def smooth(v):
             v = max(0, min(1, v))
@@ -660,7 +686,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         reveal = smooth(min(t,1-t)/0.17) if mode == "leaves" else 1
         count = len(scans)
         cell = 3340//count
-        for idx, im in enumerate(scans):
+        for idx, im in enumerate(scans if mode != "eva_excerpt" else ()):
             cx = round(1920-780*reveal) if side else 250+(idx*2+1)*cell//2
             scale = (1+0.03*ease)/1.03
             shift = 0
@@ -1335,6 +1361,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V04-021": "8317f68ee20740a094fa6139a9c51a9b02c22387f032c5b46912cda6d52a722d",
             "V01-012": "0bb94d308a9d308fb53eb185710a99f914fa6b10c12b20505db94fbb2747cdc3",
             "V02-082": "cb79a9d88680f7cea2dd76f0a2464df88906bb0189049667482032abd2e67b51",
             "V05-071": "02b44f8e655f5e22baa2f966e120cef0379139580ca3a26482dd59a95e72c86d",
