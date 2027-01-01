@@ -1996,6 +1996,22 @@ def probe(path):
             "bit_rate": int(v.get("bit_rate") or (data.get("format") or {}).get("bit_rate") or 0)}
 
 
+def segment_timing_error(info, frames, fps):
+    if info.get("video_frames") != frames:
+        return "FRAME_COUNT"
+    if info.get("video_duration_exact") != str(Fraction(frames, fps)):
+        return "DURATION"
+    if info.get("video_start_pts") != 0:
+        return "START_PTS"
+    return None
+
+
+def require_segment_timing(info, frames, fps, index):
+    reason = segment_timing_error(info, frames, fps)
+    if reason:
+        raise ValueError(f"exact segment frame validation failed: index={index} reason={reason}")
+
+
 def segment_is_valid(path, expected=None):
     try:
         info = probe(path)
@@ -2003,7 +2019,9 @@ def segment_is_valid(path, expected=None):
             return False
         if expected is None:
             return True
-        dur, w, h, fps = expected
+        dur, w, h, fps = expected[:4]
+        if len(expected) == 5 and segment_timing_error(info, expected[4], fps):
+            return False
         num, den = map(int, info["fps"].split("/"))
         return (abs(info["video_duration"] - dur) <= 0.5 / fps
                 and (info["video_frames"] is None or info["video_frames"] == round(dur * fps))
@@ -2658,7 +2676,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     cta_on = cta.get("enabled") is True and cta.get("style") == "subscribe_bell"
     transition = transition_filter(incoming, outgoing, dur)
     key = hashlib.sha256(f'{key}|{transition}|{voice_gain}|{ambient_gain}|{audio_bitrate}|{sentence_pad}|{sync["mode"]}|{source_on}|{source_gain}|{adaptive}|{ducking}|{json.dumps(cta,sort_keys=True)}'.encode()).hexdigest()
-    expected = (dur, w, h, fps)
+    expected = (dur, w, h, fps) + ((frame_count,) if slot is not None else ())
     # Measure source tracks even on cache hits, so QC is reproducible.
     audio_qc = {"scene_index": idx, "scene_id": entry.get("scene_id"),
                 "adaptive_audio": adaptive, "audio_ducking": ducking, "tracks": {}}
@@ -2822,7 +2840,7 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
          "-c:v", "libx264", "-preset", preset, "-crf", str(crf)] + rate_args +
         ["-pix_fmt", "yuv420p", "-r", str(fps), "-g", str(fps * 2), "-keyint_min", str(fps * 2),
          "-c:a", "aac", "-b:a", f"{audio_bitrate}k", "-ar", "48000", "-ac", "2", "-frames:v", str(frame_count), "-t", f"{dur:.9f}",
-         "-movflags", "+faststart"] + (["-video_track_timescale", str(fps*1000)] if slot is not None else []) + [str(out)])
+         "-movflags", "+faststart"] + (["-movie_timescale", "48000", "-video_track_timescale", str(fps*1000)] if slot is not None else []) + [str(out)])
     wall = (time.monotonic() - t_seg) / 60.0
 
     final_out = out
@@ -2839,6 +2857,8 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
             crf=crf, preset=preset, maxrate=maxrate_mbps, bufsize=bufsize_mbps,
         )
         final_out = ov
+    if slot is not None:
+        require_segment_timing(probe(final_out), frame_count, fps, idx)
     if not segment_is_valid(final_out, expected):
         raise SystemExit(f"[P0-GUARD] Сегмент сцены #{idx} собран невалидно (нет видео/аудио).")
     mb = final_out.stat().st_size / (1024 * 1024)
@@ -3004,10 +3024,7 @@ def main():
             if slots is not None:
                 slot = slots[i-1]
                 info = probe(seg_path)
-                if (info["video_frames"] != slot["frame_count"]
-                        or info["video_duration_exact"] != str(Fraction(slot["frame_count"], fps))
-                        or info["video_start_pts"] != 0):
-                    raise ValueError(f"[APPROVED TIMELINE] {slot['scene_id']}: exact segment frame validation failed")
+                require_segment_timing(info, slot["frame_count"], fps, i)
             audio_scene_qc.append(scene_audio_qc)
             actual_timings.append({
                 "scene_index": i,
