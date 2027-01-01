@@ -2,6 +2,11 @@ name: AetherFlow 4K Render Pipeline
 on:
   workflow_dispatch:
     inputs:
+      cache_only:
+        description: 'Use only validated cached segments. Stop before encoding any missing segment.'
+        required: false
+        type: boolean
+        default: false
       manifest_sha256:
         description: 'Pin the Drive manifest and restrict output to its Drive folder (no notifications or media logs)'
         required: false
@@ -284,23 +289,47 @@ jobs:
           hyperframes/node_modules/.bin/hyperframes browser ensure
       - name: Assemble Scenes with FFmpeg
         if: ${{ github.event.inputs.preflight_only != 'true' }}
+        env:
+          CACHE_ONLY: ${{ inputs.cache_only }}
         run: |
           args=(manifest.json --assets-dir assets)
           if [ "$RENDER_MODE" = preview ]; then args+=(--preview-only); fi
           if [ "$DRIVE_ONLY" != true ]; then
+            if [ "$CACHE_ONLY" = true ]; then exit 2; fi
             exec python3 assemble_scenes.py "${args[@]}"
           fi
           # Only fixed diagnostic codes and numeric positions may leave the runner.
           umask 077
           log=$(mktemp "$RUNNER_TEMP/assembly.XXXXXXXX")
           trap 'rm -f -- "$log"' EXIT
-          if python3 assemble_scenes.py "${args[@]}" >"$log" 2>&1; then
+          assemble() {
+            if [ "$CACHE_ONLY" != true ]; then
+              python3 assemble_scenes.py "$@"
+              return $?
+            fi
+            # Preserve the exact renderer fingerprint used to key cached segments.
+            python3 - "$@" <<'PY'
+          import assemble_scenes as renderer
+          from itertools import count
+          original = renderer.cache_get
+          sequence = count(1)
+          def require_hit(key, expected):
+              index = next(sequence)
+              result = original(key, expected)
+              if result is None:
+                  raise SystemExit(f"CACHE_MISS index={index}")
+              return result
+          renderer.cache_get = require_hit
+          renderer.main()
+          PY
+          }
+          if assemble "${args[@]}" >"$log" 2>&1; then
             exit 0
           else
             rc=$?
           fi
           python3 - "$log" "$rc" <<'PY'
-          import re, sys
+          import ast, re, sys
           line = scene = 0
           code = {137: "KILLED", 2: "EXIT_2"}.get(int(sys.argv[2]), "UNKNOWN")
           categories = (
@@ -329,6 +358,20 @@ jobs:
                   timing = re.fullmatch(r"ValueError: exact segment frame validation failed: index=([0-9]{1,5}) reason=(FRAME_COUNT|DURATION|START_PTS)", msg.strip())
                   if timing:
                       scene, code, rank = int(timing[1]), "TIMING_" + timing[2], -1
+                  miss = re.fullmatch(r"CACHE_MISS index=([0-9]{1,5})", msg.strip())
+                  if miss:
+                      scene, code, rank = int(miss[1]), "CACHE_MISS", -1
+                  final = re.fullmatch(r"ValueError: \[APPROVED OUTPUT\] expected ([0-9]+) frames and ([0-9]+) audio samples; got (\{.{1,2048}\})", msg.strip())
+                  if final:
+                      code, rank = "MASTER_VALIDATION", -1
+                      try:
+                          info = ast.literal_eval(final[3])
+                          for field in ("video_frames", "audio_samples", "audio_sample_rate", "audio_start_pts", "video_start_pts", "video_duration_exact"):
+                              value = str(info.get(field))
+                              safe = value if re.fullmatch(r"-?[0-9]{1,16}(/[0-9]{1,12})?", value) else "unknown"
+                              print(f"::notice::Master {field}={safe}")
+                      except (SyntaxError, ValueError, AttributeError):
+                          pass
                   for index, (needle, label) in enumerate(categories):
                       if index < rank and needle in msg:
                           rank, code = index, label
