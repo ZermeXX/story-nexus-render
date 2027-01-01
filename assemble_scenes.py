@@ -222,7 +222,7 @@ def _approved_receipt_binding(entry, ed, slot):
     return "05_Nexus_Montage/Exports/" + Path(path).name, sha.lower()
 
 
-def approved_native_recipe(manifest, ed, slot, entry):
+def approved_native_recipe(manifest, ed, slot, entry, *, report_only=False):
     """Reuse the stored Nexus Motion data contract, not the HyperFrames engine.
     Reference-only or unverified source records may never execute."""
     notes = manifest["production_notes"]
@@ -232,7 +232,7 @@ def approved_native_recipe(manifest, ed, slot, entry):
     header = _record(refs.get("header"))
     if refs.get("activation") is not True or header.get("production_activation") is not True:
         raise ValueError("reference recipe is not approved for production activation")
-    if notes.get("production_ready") is not True:
+    if not report_only and notes.get("production_ready") is not True:
         raise ValueError("production_ready is not true")
     if motion.get("status") not in ("unchanged","keep_existing_reference"):
         raise ValueError("motion status still preflight/candidate/blocked or reserved for existing video")
@@ -279,7 +279,10 @@ def approved_native_recipe(manifest, ed, slot, entry):
                 or not original.get("source_url") or original.get("sha256") != source["sha256"]
                 or not ed.get("original_candidate") or original.get("id") != ed.get("original_candidate")):
             raise ValueError("archival source rights, provenance or candidate identity not confirmed")
-    return {"kind":kind,"config":cfg,"brand":native_brand_bindings(manifest)}
+    brand = native_brand_bindings(manifest)
+    if report_only:
+        return None  # Diagnostics must never return an executable recipe.
+    return {"kind":kind,"config":cfg,"brand":brand}
 
 
 def native_brand_bindings(manifest):
@@ -1353,8 +1356,11 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
             try:
                 if op != _record(ed.get("motion")).get("mode"):
                     raise ValueError("operation differs from registered recipe")
-                compiled["_approved_native_recipe"] = approved_native_recipe(manifest, ed, slot, row)
-                compiled["camera_policy"] = "native"
+                if report_only:
+                    approved_native_recipe(manifest, ed, slot, row, report_only=True)
+                else:
+                    compiled["_approved_native_recipe"] = approved_native_recipe(manifest, ed, slot, row)
+                    compiled["camera_policy"] = "native"
             except (ValueError,TypeError,KeyError) as exc:
                 reason.append(str(exc))
         elif op == "parallax":
