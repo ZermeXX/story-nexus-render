@@ -2,6 +2,14 @@ name: AetherFlow 4K Render Pipeline
 on:
   workflow_dispatch:
     inputs:
+      manifest_sha256:
+        description: 'Pin the Drive manifest and restrict output to its Drive folder (no notifications or media logs)'
+        required: false
+        default: ''
+      manifest_folder_id:
+        description: 'Google Drive folder containing the pinned manifest'
+        required: false
+        default: ''
       manifest_payload:
         description: 'Base64 or raw JSON manifest payload from AetherCombine Studio'
         required: false
@@ -36,6 +44,7 @@ on:
 permissions:
   contents: read
 env:
+  DRIVE_ONLY: ${{ inputs.manifest_sha256 != '' }}
   PYTHONUNBUFFERED: '1'
   RENDER_MODE: ${{ inputs.render_mode || 'master' }}
   AETHER_BUDGET_MINUTES: '330'
@@ -114,10 +123,9 @@ jobs:
         run: python3 cloud_output.py
       - name: Parse and Sanitize Studio Manifest Payload
         env:
-          RAW_PAYLOAD: ${{ github.event.inputs.manifest_payload }}
-          MANIFEST_GDRIVE_FILE: ${{ github.event.inputs.manifest_gdrive_file }}
           DEFAULT_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           python3 - << 'PY'
           import base64
           import json
@@ -143,7 +151,11 @@ jobs:
               if isinstance(o, list):
                   return [scrub(v) for v in o]
               return o
-          raw = (os.environ.get("RAW_PAYLOAD") or "").strip()
+          inputs = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["inputs"]
+          raw = (inputs.get("manifest_payload") or "").strip()
+          pin = inputs.get("manifest_sha256", "")
+          if pin and (raw or not inputs.get("manifest_folder_id") or inputs.get("output_provider","drive") != "drive"):
+              raise SystemExit("Pinned runs require Drive input and output")
           manifest_data = None
           if raw:
               try:
@@ -152,12 +164,18 @@ jobs:
                   decoded = base64.b64decode(raw).decode("utf-8")
                   manifest_data = json.loads(decoded)
           else:
-              fallback_name = (os.environ.get("MANIFEST_GDRIVE_FILE") or "manifest.json").strip()
+              fallback_name = (inputs.get("manifest_gdrive_file") or "manifest.json").strip()
               folder_id = (os.environ.get("DEFAULT_FOLDER_ID") or "").strip()
+              if pin:
+                  folder_id = inputs["manifest_folder_id"]
               cmd = ["rclone", "copyto", f"gdrive:{fallback_name}", "manifest.json"]
               if folder_id:
                   cmd += ["--drive-root-folder-id", folder_id]
               subprocess.run(cmd, check=True)
+              if pin:
+                  import hashlib
+                  if hashlib.sha256(Path("manifest.json").read_bytes()).hexdigest() != pin:
+                      raise SystemExit("Manifest digest mismatch")
               manifest_data = json.loads(Path("manifest.json").read_text(encoding="utf-8"))
           if not isinstance(manifest_data, dict):
               raise SystemExit("[MANIFEST] Expected JSON object")
@@ -184,6 +202,7 @@ jobs:
           PY
       - name: Validate Manifest V8
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           python3 - << 'PY'
           import json
           from pathlib import Path
@@ -235,11 +254,13 @@ jobs:
           PY
       - name: Preflight Asset Check
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           python3 assemble_scenes.py manifest.json --assets-dir assets --preflight
       - name: Detect opt-in HyperFrames scenes
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         id: hf
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           python3 - <<'PY'
           import json, os
           m=json.load(open("manifest.json"))
@@ -258,11 +279,13 @@ jobs:
           HYPERFRAMES_NO_TELEMETRY: '1'
           DO_NOT_TRACK: '1'
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           npm ci --prefix hyperframes --no-audit --no-fund
           hyperframes/node_modules/.bin/hyperframes browser ensure
       - name: Assemble Scenes with FFmpeg
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           if [ "$RENDER_MODE" = preview ]; then
             python3 assemble_scenes.py manifest.json --assets-dir assets --preview-only
           else
@@ -271,6 +294,7 @@ jobs:
       - name: Run Auto-QC, SRT, Chapters, Shorts & Release Card
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           python3 - << 'PY'
           import json
           import subprocess
@@ -343,9 +367,15 @@ jobs:
         env:
           DEFAULT_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
         run: |
+          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
           set -eu
           PROJECT_NAME=$(python3 -c 'import json; print(json.load(open("manifest.json"))["project_name"])')
           FOLDER_ID=$(python3 -c 'import json, os; m=json.load(open("manifest.json")); print((m.get("gdrive_folder_id") or (m.get("cloud_export") or {}).get("target_folder_id") or os.environ.get("DEFAULT_FOLDER_ID", "")).strip())')
+          if [ "$DRIVE_ONLY" = true ]; then
+            test -z "${NEXUS_OUTPUT_DEST:-}"
+            FOLDER_ID=$(python3 -c 'import json,os; print(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["inputs"]["manifest_folder_id"])')
+            test -n "$FOLDER_ID"
+          fi
           DEST_DIR="gdrive:_RENDER_OUTPUT_${PROJECT_NAME}"
           if [ "$RENDER_MODE" = preview ]; then DEST_DIR="${DEST_DIR}_PREVIEW"; fi
           ROOT_ARGS=()
@@ -390,20 +420,8 @@ jobs:
           upload "output/RELEASE_CARD.md" 0
           upload "qc_report.json" 0
           echo "✅ Upload finished: $DEST_DIR"
-      - name: Upload QC artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: render-qc-report-${{ github.run_number }}
-          if-no-files-found: ignore
-          path: |
-            qc_report.json
-            preflight_report.json
-            build/actual_timings.json
-            output/output_chapters.txt
-            output/RELEASE_CARD.md
       - name: Send Telegram Notification
-        if: always()
+        if: always() && inputs.manifest_sha256 == ''
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
