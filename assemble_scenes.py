@@ -418,7 +418,11 @@ def native_states(job, frames):
     if job["kind"] == "scan_layout":
         if frames != job["config"]["scan"]["frames"]:
             raise ValueError("archive slot mismatch")
-        if job["config"]["scan"]["mode"] == "evidence_crop":
+        if job["config"]["scan"]["mode"] == "dated_panel":
+            items = job["config"]["scan"]["timeline"]["items"]
+            return [tuple(min(12, max(0, k-item["frame"]+1)) for item in items)
+                    for k in range(frames)]
+        if job["config"]["scan"]["mode"] in ("evidence_crop", "archive_detail"):
             return native_states({"kind":"evidence","config":job["config"]["scan"]["evidence"]}, frames)
         if job["config"]["scan"]["mode"] == "labels":
             return [0]*frames
@@ -639,7 +643,35 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         spec = cfg["scan"]
         scans = paths["scan_images"]
         mode = spec["mode"]
-        if mode == "evidence_crop":
+        if mode == "dated_panel":
+            timeline = spec["timeline"]
+            box = (216, 118, source.width-216, source.height-118)
+            with source.crop(box) as panel:
+                left, top, width, height = paste(panel, (250, 330, 3340, 1540))
+            def caption(text, cx, cy, size, limit, colour):
+                font = ImageFont.truetype(str(font_path), size)
+                if d.textlength(text, font=font) > limit:
+                    raise ValueError("timeline label outside panel")
+                d.text((cx, cy), text, font=font, anchor="mm", fill=colour)
+            caption(timeline["title"],1920,233,84,2600,gold)
+            for item, pos, gain in zip(timeline["items"], spec["centres"], state):
+                if not gain:
+                    continue
+                cx = left + round(width*pos)
+                ink = Image.new("RGBA", (1480, 820))
+                layer = ImageDraw.Draw(ink)
+                date_y = 270 if spec["scene_id"] == "V02-072" else 62
+                for text, y, size, colour in ((item["date"],date_y,86,gold),(item["label"],700,61,white)):
+                    font = ImageFont.truetype(str(font_path), size)
+                    if layer.textlength(text,font=font)>1400:
+                        raise ValueError("timeline caption overflow")
+                    layer.text((740,y),text,font=font,anchor="mm",fill=colour)
+                ink.putalpha(ink.getchannel("A").point(lambda v: round(v*gain/12)))
+                canvas.alpha_composite(ink,(cx-740,top+height//2-270))
+            paste(logo,(185,115,170,170))
+            canvas.alpha_composite(frame)
+            return canvas.convert("RGB")
+        if mode in ("evidence_crop", "archive_detail"):
             # Reuse the reviewed Evidence layout with the hash-bound scan, never the working JPG.
             with scans[0].convert("RGBA") as leaf:
                 return native_recipe_frame({"kind":"evidence","config":spec["evidence"]},
@@ -1388,6 +1420,10 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V02-072": "ebb65509ef1ee83de8e9490b739f465f5f402724b0c56f2af20d7cfb39c4a1d0",
+            "V03-031": "dbaa359889f13050df2e5218b5f1cd2bb97e8abae90a422a089387320c772dfd",
+            "V03-032": "93195b1ba8a122b2d586f1b6b200866112ac89f5184a4d32f231625f30f3eb5d",
+            "V06-072": "f98e47cae5b0eac5b39b0811193eaf05d2533277794b899c3ad413b5a68bb892",
             "V06-062": "25143f0c45c4b6e2eb5ed6f98b823e36e797f4fb46d5f33570190920cdbcb84d",
             "V06-092": "0b0217ba50641688fe53b414d6ce6e2492c2f973ca4582c179f3f7cb08edc3b3",
             "V06-131": "1eca91379e975af7770143454d45d08b587f9348c01624d82f256d23641a10ff",
@@ -1423,13 +1459,16 @@ def approved_static_layers(manifest, ed, slot, row, job):
                 or row.get("transition") != "cut" or job.get("layers")
                 or any(k in job for k in ("diagram_focus","base_motion","embedded_final","subscribe","card_focus"))):
             raise ValueError("archive layout mismatch")
-        if spec["mode"] == "evidence_crop":
+        if spec["mode"] == "dated_panel":
+            from hyperframes.infographic import read_infographic
+            read_infographic(spec["timeline"], spec["frames"])
+        if spec["mode"] in ("evidence_crop", "archive_detail"):
             from hyperframes.evidence import read_evidence, pixel_box
             ref = spec["scans"][0]
             cfg = spec["evidence"]
             read_evidence(cfg, spec["frames"])
             box = pixel_box(cfg["items"][0]["region"], *ref["size"])
-            if (job.get("scan_layout_approved") is not True or list(box) != spec["crop"]
+            if ((spec["mode"] == "evidence_crop" and job.get("scan_layout_approved") is not True) or list(box) != spec["crop"]
                     or cfg["source"]["sha256"] != ref["sha256"]
                     or cfg["source"]["file_name"] != ref["file_name"]
                     or box[2]-box[0] < 1475 or ref["size"][1] < 1500):
