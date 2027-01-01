@@ -326,6 +326,9 @@ jobs:
                   pos = re.match(r"^\[(?:CAMERA|ADAPTIVE AUDIO|VIDEO FIT|SOURCE AUDIO)\] Scene ([0-9]{1,5})\b", msg)
                   if pos:
                       scene = int(pos[1])
+                  timing = re.fullmatch(r"ValueError: exact segment frame validation failed: index=([0-9]{1,5}) reason=(FRAME_COUNT|DURATION|START_PTS)", msg.strip())
+                  if timing:
+                      scene, code, rank = int(timing[1]), "TIMING_" + timing[2], -1
                   for index, (needle, label) in enumerate(categories):
                       if index < rank and needle in msg:
                           rank, code = index, label
