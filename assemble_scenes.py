@@ -1311,10 +1311,14 @@ def programmatic_plan(manifest, entries, slots, *, report_only=False):
                 compiled["camera_policy"] = "native"
                 group = notes["hold_composition_proposals_v34"]
                 spec = group["scenes"][sid]
-                if (spec["active"] is not True or group["release_allowed"] is not True
-                        or spec["review_pending"] or spec.get("motion_approved") is not True
-                        or spec.get("rights_cleared") is not True):
-                    reason.append("reviewed layout inactive or pending motion and rights clearance")
+                if spec["active"] is not True or group["release_allowed"] is not True:
+                    reason.append("reviewed layout inactive or release pending")
+                if spec["review_pending"]:
+                    reason.append("reviewed layout editorial review pending")
+                if spec.get("motion_approved") is not True:
+                    reason.append("reviewed layout motion approval pending")
+                if spec.get("rights_cleared") is not True:
+                    reason.append("reviewed layout rights clearance pending")
             except (ValueError, TypeError, KeyError) as exc:
                 reason.append("invalid reviewed layout: " + str(exc))
         elif op == "cinematic_camera":
