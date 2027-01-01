@@ -320,6 +320,15 @@ jobs:
                   raise SystemExit(f"CACHE_MISS index={index}")
               return result
           renderer.cache_get = require_hit
+          # Keep the segment cache fingerprint unchanged. Shift PTS and DTS
+          # together so B-frame reordering and AAC priming remain intact.
+          master_command = renderer.approved_master_command
+          def zero_based_master(*args, **kwargs):
+              cmd = master_command(*args, **kwargs)
+              cmd[-1:-1] = ["-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS",
+                            "-avoid_negative_ts", "disabled", "-use_editlist", "1"]
+              return cmd
+          renderer.approved_master_command = zero_based_master
           renderer.main()
           PY
           }
