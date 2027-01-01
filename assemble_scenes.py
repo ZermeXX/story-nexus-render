@@ -610,8 +610,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     canvas=Image.new("RGBA",(3840,2160),"#222222")
     d=ImageDraw.Draw(canvas)
     gold="#CAA65C"
-    white="#FFFFFF"
-    def label(text, x,y,width,height,size=62,color=white,opacity=255):
+    def label(text, x,y,width,height,size=62,color=gold,opacity=255):
         # Wrap and reduce only within the reserved text box; no clipping.
         while size>=32:
             font=ImageFont.truetype(str(font_path),size)
@@ -661,7 +660,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 ink = Image.new("RGBA", (1480, 820))
                 layer = ImageDraw.Draw(ink)
                 date_y = 270 if spec["scene_id"] == "V02-072" else 62
-                for text, y, size, colour in ((item["date"],date_y,86,gold),(item["label"],700,61,white)):
+                for text, y, size, colour in ((item["date"],date_y,86,gold),(item["label"],700,61,gold)):
                     font = ImageFont.truetype(str(font_path), size)
                     if layer.textlength(text,font=font)>1400:
                         raise ValueError("timeline caption overflow")
@@ -714,7 +713,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 start, stop = edges[idx:idx+2]
                 selected = state != 0 and start <= state < stop
                 a,b = [2300+round(840*v/spec["cuts"][-1]) for v in spec["cuts"][idx:idx+2]]
-                centered(word,(a+b)//2,1410,b-a,76,gold if selected else white)
+                centered(word,(a+b)//2,1410,b-a,76,gold)
                 if selected:
                     for y in (1112,1482):
                         d.line((a+8,y,b-8,y),fill=gold,width=8)
@@ -737,7 +736,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                         fit_scan(excerpt,cx,cy,970,608,scale)
                 else:
                     fit_scan(im,cx,cy,970,608,scale)
-                centered(spec["labels"][idx],cx,cy+370,1020,56,white)
+                centered(spec["labels"][idx],cx,cy+370,1020,56,gold)
                 continue
             cx = round(1920-780*reveal) if side else 250+(idx*2+1)*cell//2
             scale = (1+0.03*ease)/1.03
@@ -749,7 +748,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 scale = 1
             fit_scan(im,cx,1090,1590 if side else cell-80,1360,scale,shift)
             if not side and spec["labels"]:
-                centered(spec["labels"][idx],cx,1835,cell-40,49,white)
+                centered(spec["labels"][idx],cx,1835,cell-40,49,gold)
         if mode == "labels":
             for k, text in enumerate(spec["labels"]):
                 centered(text,2760,800+280*k,1570,60,gold)
@@ -805,11 +804,11 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 for k in range(5):
                     x = x0 + k*step
                     plot.line((x, y0-height, x, y0), fill="#454545", width=5)
-                    plot.text((x, y0+110), str(k), font=face, anchor="mm", fill=white)
+                    plot.text((x, y0+110), str(k), font=face, anchor="mm", fill=gold)
                 for pct in (0, 25, 50, 75, 100):
                     y = y0 - height*pct//100
                     plot.line((x0, y, x0+4*step, y), fill="#555555", width=5)
-                    plot.text((x0-60, y), str(pct)+"%", font=face, anchor="rm", fill=white)
+                    plot.text((x0-60, y), str(pct)+"%", font=face, anchor="rm", fill=gold)
                 curve = [(x0+k, y0-round(height*2**(-k/step))) for k in range(4*step+1)]
                 plot.line(curve, fill=gold, width=16, joint="curve")
             elif refinement == "paper":
@@ -853,12 +852,6 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                     diagram.paste(filtered, bounds, stroke)
                 matte = matte.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9))
                 diagram.putalpha(matte.resize(diagram.size).filter(ImageFilter.GaussianBlur(1.6)))
-            elif refinement == "padding":
-                # Scale the lettering as one unit inside the unchanged fourth card.
-                x, y = 2924-box[0], 980-box[1]
-                lettering = diagram.crop((x,y,x+674,y+270))
-                diagram.paste(lettering.getpixel((3,3)), (x,y,x+674,y+270))
-                diagram.paste(lettering.resize((594,238), Image.Resampling.LANCZOS), (x+40,y+16))
             if spec.get("pullback_percent"):
                 t = gain / (spec["frames"] - 1)
                 scale = (1 + spec["pullback_percent"] / 100 * (1-t*t*(3-2*t))) ** -1
@@ -882,6 +875,32 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                     bright = ImageEnhance.Brightness(tile).enhance(1+gain/40)
                     mask = tile.convert("L").point(lambda v: max(0, min(255, (v-52)*6, (228-v)*4)))
                     diagram.paste(bright, (region[0]-box[0], region[1]-box[1]), mask)
+            # Replace baked lettering only on the two pinned working diagrams.
+            # Paint after the highlight so the type retains the brand colour.
+            if spec["scene_id"] in ("V06-102", "V07-021"):
+                ink = ImageDraw.Draw(diagram)
+                def panel_text(cx, cy, text, size, limit):
+                    face = ImageFont.truetype(str(font_path), size)
+                    if ink.textlength(text, font=face) > limit:
+                        raise ValueError("diagram text overflow")
+                    ink.text((cx-box[0],cy-box[1]), text, font=face, anchor="mm", fill=gold)
+                if spec["scene_id"] == "V06-102":
+                    cards = (("PROPOSED","METHOD"), ("INDEPENDENT","TESTING"),
+                             ("COMPARE","RESULTS"), ("ASSESS","REPRODUCIBILITY"))
+                    for cx, lines in zip((578,1472,2366,3261), cards):
+                        ink.rectangle((cx-337-box[0],961-box[1],cx+337-box[0],1268-box[1]),fill="#222222")
+                        for cy, line in zip((1062,1168),lines):
+                            panel_text(cx,cy,line,65,594)
+                else:
+                    for top, bottom in ((715,978),(1160,1530)):
+                        ink.rectangle((0,top-box[1],diagram.width,bottom-box[1]),fill="#222222")
+                    dates = (("1404–1438","PARCHMENT","RADIOCARBON","DATING"),
+                             ("1912","ACQUIRED BY","WILFRID","VOYNICH"),
+                             ("1969","DONATED TO","YALE","UNIVERSITY"))
+                    for cx, lines in zip((824,1920,3060), dates):
+                        panel_text(cx,878,lines[0],112,980)
+                        for cy,line in zip((1220,1315,1410),lines[1:]):
+                            panel_text(cx,cy,line,70,980)
             paste(diagram, (230, 390, 3380, 1360))
         titles = spec["titles"]
         width = 3000//len(titles)
@@ -894,7 +913,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         if spec["footer"]:
             label(spec["footer"], 300, 1760, 3240, 120, 66, gold)
         if spec["note"]:
-            label(spec["note"], 300, 1890, 3240, 95, 52, white)
+            label(spec["note"], 300, 1890, 3240, 95, 52, gold)
     elif "embedded_final" in cfg:
         # The verified JPG already contains its frame, lettering and logo.
         canvas=ImageOps.pad(source.convert("RGBA"),(3840,2160),
@@ -1068,7 +1087,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             d.line((bx+bw,by+bh/2,2050,1035,2150,1035),fill=gold,width=5)
             paste(source.crop((x1,y1,x2,y2)),(2150,360,1475,1270))
             fade=min(4,(item["end"]-item["start"])//2)
-            label(item["caption"],2150,1660,1475,280,62,white,round(255*math.sin(math.pi*phase/(2*fade))))
+            label(item["caption"],2150,1660,1475,280,62,gold,round(255*math.sin(math.pi*phase/(2*fade))))
     else:
         label(cfg["title"],410,135,3200,180,76,gold)
         label("Source: "+cfg["citation"],205,1840,3420,145,46)
