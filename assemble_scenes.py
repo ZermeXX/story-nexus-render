@@ -610,7 +610,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
     canvas=Image.new("RGBA",(3840,2160),"#222222")
     d=ImageDraw.Draw(canvas)
     gold="#CAA65C"
-    def label(text, x,y,width,height,size=62,color=gold,opacity=255):
+    def label(text, x,y,width,height,size=62,color=gold,opacity=255,centered=False):
         # Wrap and reduce only within the reserved text box; no clipping.
         while size>=32:
             font=ImageFont.truetype(str(font_path),size)
@@ -623,11 +623,19 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             if line:lines.append(line)
             h=len(lines)*int(size*1.3)
             if h<=height and all(d.textlength(x,font=font)<=width for x in lines):
+                if centered and len(lines)==2:
+                    words = text.split()
+                    options = [(" ".join(words[:p]), " ".join(words[p:])) for p in range(1,len(words))]
+                    lines = min(options, key=lambda pair: max(d.textlength(v,font=font) for v in pair))
                 for i,line in enumerate(lines):
                     fill=(*ImageColor.getrgb(color),opacity)
                     if opacity<255: # blend on solid backdrop, never fade the frame or logo
                         fill=tuple(round(c*opacity/255+34*(1-opacity/255)) for c in fill[:3])+(255,)
-                    d.text((x,y+i*int(size*1.3)),line,font=font,fill=fill)
+                    if centered:
+                        cy = y + height/2 + (i-(len(lines)-1)/2)*int(size*1.3)
+                        d.text((x+width/2,cy),line,font=font,anchor="mm",fill=fill)
+                    else:
+                        d.text((x,y+i*int(size*1.3)),line,font=font,fill=fill)
                 return
             size-=2
         raise ValueError("approved text exceeds safe layout")
@@ -656,15 +664,19 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             for item, pos, gain in zip(timeline["items"], spec["centres"], state):
                 if not gain:
                     continue
-                cx = left + round(width*pos)
-                ink = Image.new("RGBA", (1480, 820))
+                # The pinned marker coordinates refer to the full JPG, before inset cropping.
+                anchors = {"V02-072": (1337,4039), "V03-031": (2688,), "V03-032": (1084,4132)}
+                marker = anchors[spec["scene_id"]][spec["centres"].index(pos)]
+                cx = left + round(width*(marker-box[0])/(box[2]-box[0]))
+                ink = Image.new("RGBA", (1480, 900))
                 layer = ImageDraw.Draw(ink)
                 date_y = 270 if spec["scene_id"] == "V02-072" else 62
-                for text, y, size, colour in ((item["date"],date_y,86,gold),(item["label"],700,61,gold)):
+                for text, y, size, colour in ((item["date"],date_y,86,gold),(item["label"],752 if date_y==270 else 520,61,gold)):
                     font = ImageFont.truetype(str(font_path), size)
                     if layer.textlength(text,font=font)>1400:
                         raise ValueError("timeline caption overflow")
-                    layer.text((740,y),text,font=font,anchor="mm",fill=colour)
+                    x0,y0,x1,y1 = layer.textbbox((0,0),text,font=font)
+                    layer.text((740-round((x0+x1)/2),y-round((y0+y1)/2)),text,font=font,fill=colour)
                 ink.putalpha(ink.getchannel("A").point(lambda v: round(v*gain/12)))
                 canvas.alpha_composite(ink,(cx-740,top+height//2-270))
             paste(logo,(185,115,170,170))
@@ -911,9 +923,9 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         if spec["badge"]:
             label(spec["badge"], 2730, 125, 900, 95, 56, gold)
         if spec["footer"]:
-            label(spec["footer"], 300, 1760, 3240, 120, 66, gold)
+            label(spec["footer"], 300, 1760, 3240, 120, 66, gold, centered=True)
         if spec["note"]:
-            label(spec["note"], 300, 1890, 3240, 95, 52, gold)
+            label(spec["note"], 300, 1890, 3240, 95, 52, gold, centered=True)
     elif "embedded_final" in cfg:
         # The verified JPG already contains its frame, lettering and logo.
         canvas=ImageOps.pad(source.convert("RGBA"),(3840,2160),
@@ -1076,18 +1088,20 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         label("Documented — solid / circle",205,1870,1700,90,50,gold)
         label("Hypothesis — dashed / diamond",1930,1870,1700,90,50,gold)
     elif job["kind"]=="evidence":
-        label("ARCHIVAL IMAGE",2770,135,885,100,62,gold)
-        lx,ly,lw,lh=paste(source,(205,340,1710,1500))
+        # Keep equal outer margins for the pinned portrait and its narrow detail.
+        inset = 35 if cfg["source"]["file_name"] == "A04_Voynich_Manuscript_(135).jpg" else 0
+        label("ARCHIVAL IMAGE",2150-inset,135,1475,100,62,gold,centered=True)
+        lx,ly,lw,lh=paste(source,(205-inset,340,1710,1500))
         i,phase=state
         if i>=0:
             item=cfg["items"][i]
             x1,y1,x2,y2=pixel_box(item["region"],source.width,source.height)
             bx,by,bw,bh=lx+x1*lw/source.width,ly+y1*lh/source.height,(x2-x1)*lw/source.width,(y2-y1)*lh/source.height
             d.rectangle((bx,by,bx+bw,by+bh),outline=gold,width=6)
-            d.line((bx+bw,by+bh/2,2050,1035,2150,1035),fill=gold,width=5)
-            paste(source.crop((x1,y1,x2,y2)),(2150,360,1475,1270))
+            dx,dy,dw,dh=paste(source.crop((x1,y1,x2,y2)),(2150-inset,360,1475,1270))
+            d.line((bx+bw,by+bh/2,2050,dy+dh/2,dx,dy+dh/2),fill=gold,width=5)
             fade=min(4,(item["end"]-item["start"])//2)
-            label(item["caption"],2150,1660,1475,280,62,gold,round(255*math.sin(math.pi*phase/(2*fade))))
+            label(item["caption"],dx,dy+dh+20,dw,210,62,gold,round(255*math.sin(math.pi*phase/(2*fade))),centered=True)
     else:
         label(cfg["title"],410,135,3200,180,76,gold)
         label("Source: "+cfg["citation"],205,1840,3420,145,46)
