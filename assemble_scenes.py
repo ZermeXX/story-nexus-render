@@ -418,6 +418,8 @@ def native_states(job, frames):
     if job["kind"] == "scan_layout":
         if frames != job["config"]["scan"]["frames"]:
             raise ValueError("archive slot mismatch")
+        if job["config"]["scan"]["mode"] == "evidence_crop":
+            return native_states({"kind":"evidence","config":job["config"]["scan"]["evidence"]}, frames)
         if job["config"]["scan"]["mode"] == "labels":
             return [0]*frames
         if job["config"]["scan"]["mode"] == "eva_excerpt":
@@ -637,6 +639,11 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         spec = cfg["scan"]
         scans = paths["scan_images"]
         mode = spec["mode"]
+        if mode == "evidence_crop":
+            # Reuse the reviewed Evidence layout with the hash-bound scan, never the working JPG.
+            with scans[0].convert("RGBA") as leaf:
+                return native_recipe_frame({"kind":"evidence","config":spec["evidence"]},
+                                           leaf, frame, logo, font_path, state)
         t = state / (spec["frames"]-1)
         ease = t*t*(3-2*t)
 
@@ -1381,6 +1388,12 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V06-062": "25143f0c45c4b6e2eb5ed6f98b823e36e797f4fb46d5f33570190920cdbcb84d",
+            "V06-092": "0b0217ba50641688fe53b414d6ce6e2492c2f973ca4582c179f3f7cb08edc3b3",
+            "V06-131": "1eca91379e975af7770143454d45d08b587f9348c01624d82f256d23641a10ff",
+            "V07-022": "260be422df11eb58cb90fcc6a29e78b8a23f407404844b9be7bd78e501d213a8",
+            "V07-032": "05e19e2724a351eba66319f02e604404df4ccc6f26d0be6d1f3b049802cf9c71",
+            "V07-061": "625334a4057ce6a8cd58c32b8abe4b4bf57f674d42077913fe17b88374b9c1bc",
             "V05-091": "b52fd51f4684aa75d26e7b1ca46ef3619b9bae7d4e8f1862733dd22219a1a9ac",
             "V04-102": "0588613a6c3a28f9685bc7240e96d81f128e2c37aa9bb693f68c292b692a696d",
             "V05-081": "3a1a79e90df198ae7bd46efc1b6b778590a908572810e18e9fcd45db6fe6160b",
@@ -1410,6 +1423,17 @@ def approved_static_layers(manifest, ed, slot, row, job):
                 or row.get("transition") != "cut" or job.get("layers")
                 or any(k in job for k in ("diagram_focus","base_motion","embedded_final","subscribe","card_focus"))):
             raise ValueError("archive layout mismatch")
+        if spec["mode"] == "evidence_crop":
+            from hyperframes.evidence import read_evidence, pixel_box
+            ref = spec["scans"][0]
+            cfg = spec["evidence"]
+            read_evidence(cfg, spec["frames"])
+            box = pixel_box(cfg["items"][0]["region"], *ref["size"])
+            if (job.get("scan_layout_approved") is not True or list(box) != spec["crop"]
+                    or cfg["source"]["sha256"] != ref["sha256"]
+                    or cfg["source"]["file_name"] != ref["file_name"]
+                    or box[2]-box[0] < 1475 or ref["size"][1] < 1500):
+                raise ValueError("unapproved or undersized Evidence crop")
         return {"kind":"scan_layout", "brand":native_brand_bindings(manifest),
                 "config":{"scan":spec, "source":{"file_name":Path(src["path"]).name,
                                                 "sha256":src["sha256"]}}}
