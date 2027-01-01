@@ -2865,6 +2865,9 @@ def build_segment(entry, idx, assets_dir, folder_id, w, h, fps, preset, crf,
     print(f"[SEG {idx}] {dur:.1f}s контента за {wall:.1f} мин wall • {mb:.1f} MB "
           f"(speed {dur / 60.0 / max(wall, 0.01):.2f}x)", flush=True)
     cache_put(key, final_out)
+    if slot is not None and "_approved_native_recipe" in entry:
+        # Created exclusively for this cache miss, never a source asset.
+        shutil.rmtree(tmp_dir / f"native_{idx:03d}")
     audio_qc["mixed_segment_lufs"] = None if slot is not None else track_loudness(final_out, dur)
     return final_out, dur, voice_start, audio_qc
 
@@ -2897,6 +2900,16 @@ def measure_loudness(concat_list):
         print("[LOUDNORM] Измерения вырождены (тишина/сбой чтения) — переход на однопроходный режим.", flush=True)
         return None
     return data
+
+
+def should_pause_assembly(elapsed, projected, budget, finalize, completed, count,
+                          resumable, longest_segment):
+    if not resumable:
+        return projected > budget
+    # Cached segments survive this runner. Reserve time for one more segment
+    # and finalization instead of aborting on a full-film extrapolation.
+    reserve = max(5.0, longest_segment * 1.25) if completed < count else 0.0
+    return elapsed + reserve + finalize >= budget
 
 
 def main():
@@ -3011,11 +3024,14 @@ def main():
           flush=True)
 
     t0 = time.monotonic()
+    resumable = slots is not None and all("_approved_static_source" in row for row in entries)
+    longest_segment = 0.0
     content_done = 0.0
     segments, actual_timings, audio_scene_qc = [], [], []
     cursor = 0.0
     try:
         for i, entry in enumerate(entries, 1):
+            segment_started = time.monotonic()
             seg_path, dur, actual_voice_start, scene_audio_qc = build_segment(entry, i, assets_dir, folder_id, w, h, fps,
                                           preset, crf, maxrate_mbps, bufsize_mbps, lt_cfg, tmp_dir,
                                           incoming=entries[i-2] if i > 1 else None,
@@ -3045,19 +3061,17 @@ def main():
             segments.append(seg_path)
 
             elapsed = (time.monotonic() - t0) / 60.0
-            if i >= 3 and elapsed > 0.5:
+            longest_segment = max(longest_segment, (time.monotonic() - segment_started) / 60.0)
+            if (i >= 3 and elapsed > 0.5) or (resumable and elapsed > 0):
                 speed = (content_done / 60.0) / elapsed
                 finalize_est = max(5.0, (total_content / 60.0) * 0.12)
                 projected = elapsed + ((total_content - content_done) / 60.0) / max(speed, 0.01) + finalize_est
                 print(f"[BUDGET] готово {content_done / 60:.1f}/{total_content / 60:.1f} мин контента, "
                       f"speed {speed:.2f}x, проекция {projected:.0f} мин", flush=True)
-                if projected > budget_min:
-                    print(f"""[BUDGET-ABORT] Проекция не влезает в 6-часовой кап GitHub Actions.
-  Текущая скорость: {speed:.2f}x при {w}x{h} {preset} crf{crf}.
-  Варианты: (а) resolution 2k/1080p; (б) preset ultrafast + crf 23;
-  (в) self-hosted runner / NVENC; (г) разбить манифест на два запуска.
-  Сегменты сохранены в кэше — после смены настроек прогресс не потеряется.""",
-                          file=sys.stderr, flush=True)
+                if should_pause_assembly(elapsed, projected, budget_min, finalize_est,
+                                         i, len(entries), resumable, longest_segment):
+                    print(f"[BUDGET-ABORT] completed={i} elapsed={elapsed:.1f} "
+                          f"budget={budget_min:.1f}", file=sys.stderr, flush=True)
                     raise SystemExit(2)
 
         bad = [p for p in segments if not p.is_file() or not segment_is_valid(p)]
