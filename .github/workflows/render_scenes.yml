@@ -285,12 +285,53 @@ jobs:
       - name: Assemble Scenes with FFmpeg
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         run: |
-          if [ "$DRIVE_ONLY" = true ]; then exec >/dev/null 2>&1; fi
-          if [ "$RENDER_MODE" = preview ]; then
-            python3 assemble_scenes.py manifest.json --assets-dir assets --preview-only
-          else
-            python3 assemble_scenes.py manifest.json --assets-dir assets
+          args=(manifest.json --assets-dir assets)
+          if [ "$RENDER_MODE" = preview ]; then args+=(--preview-only); fi
+          if [ "$DRIVE_ONLY" != true ]; then
+            exec python3 assemble_scenes.py "${args[@]}"
           fi
+          # Only fixed diagnostic codes and numeric positions may leave the runner.
+          umask 077
+          log=$(mktemp "$RUNNER_TEMP/assembly.XXXXXXXX")
+          trap 'rm -f -- "$log"' EXIT
+          if python3 assemble_scenes.py "${args[@]}" >"$log" 2>&1; then
+            exit 0
+          else
+            rc=$?
+          fi
+          python3 - "$log" "$rc" <<'PY'
+          import re, sys
+          line = scene = 0
+          code = {137: "KILLED", 2: "EXIT_2"}.get(int(sys.argv[2]), "UNKNOWN")
+          categories = (
+              ("No space left on device", "DISK_FULL"),
+              ("Cannot allocate memory", "MEMORY"),
+              ("[BUDGET-ABORT]", "TIME_BUDGET"),
+              ("exact segment frame validation failed", "SEGMENT_TIMING"),
+              ("[P0-GUARD]", "GUARD"),
+              ("[AV SYNC]", "AV_SYNC"),
+              ("Error initializing output stream", "ENCODER_INIT"),
+              ("Error reinitializing filters", "FILTER"),
+              ("No such filter", "FILTER_MISSING"),
+              ("Permission denied", "ACCESS"),
+              ("Invalid data found when processing input", "INPUT_INVALID"),
+              ("Traceback (most recent call last)", "PYTHON"),
+          )
+          rank = len(categories)
+          with open(sys.argv[1], errors="replace") as f:
+              for msg in f:
+                  pos = re.search(r'File "(?:[^"]*/)?assemble_scenes\.py", line ([0-9]{1,6})\b', msg)
+                  if pos:
+                      line = int(pos[1])
+                  pos = re.match(r"^\[(?:CAMERA|ADAPTIVE AUDIO|VIDEO FIT|SOURCE AUDIO)\] Scene ([0-9]{1,5})\b", msg)
+                  if pos:
+                      scene = int(pos[1])
+                  for index, (needle, label) in enumerate(categories):
+                      if index < rank and needle in msg:
+                          rank, code = index, label
+          print(f"::error::Assembly {code} exit={int(sys.argv[2])} last_scene={scene} renderer_line={line}")
+          PY
+          exit "$rc"
       - name: Run Auto-QC, SRT, Chapters, Shorts & Release Card
         if: ${{ github.event.inputs.preflight_only != 'true' }}
         run: |
