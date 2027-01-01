@@ -1170,13 +1170,35 @@ def native_recipe_sequence(entry, source, assets_dir, folder_id, work, fps):
             paths["scan_images"] = [
                 stack.enter_context(read_bound_scan(paths[ref["path"]], ref))
                 for ref in job["config"]["scan"]["scans"]]
-        for n,state in enumerate(states):
-            dst=work/f"frame_{n:06d}.png"
+        # Finish lazy decoding before sharing read-only inputs. Each worker
+        # owns its output raster and writes only the first frame of a state.
+        from concurrent.futures import ThreadPoolExecutor
+        for raster in (im, frame, logo, paths.get("archive_image"), *paths.get("scan_images", [])):
+            if raster is not None:
+                raster.load()
+        links = []
+        for n, state in enumerate(states):
+            dst = work / f"frame_{n:06d}.png"
             if state in saved:
-                os.link(saved[state],dst)
+                links.append((saved[state], dst))
             else:
-                native_recipe_frame(job,im,frame,logo,paths.get("Raleway_700Bold.ttf"),state,paths).save(dst,format="PNG",compress_level=1)
-                saved[state]=dst
+                saved[state] = dst
+
+        def write_state(item):
+            state, dst = item
+            with native_recipe_frame(job, im, frame, logo, paths.get("Raleway_700Bold.ttf"), state, paths) as tile:
+                tile.save(dst, format="PNG", compress_level=1)
+
+        workers = min(3, os.cpu_count() or 1, len(saved))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for _ in pool.map(write_state, saved.items()):
+                    pass
+        else:
+            for item in saved.items():
+                write_state(item)
+        for original, duplicate in links:
+            os.link(original, duplicate)
     return work/"frame_%06d.png"
 
 
