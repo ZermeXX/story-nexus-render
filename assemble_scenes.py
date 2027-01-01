@@ -679,7 +679,7 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
                 if selected:
                     for y in (1112,1482):
                         d.line((a+8,y,b-8,y),fill=gold,width=8)
-        side = mode in ("labels","stars","leaves","pools","rosettes")
+        side = mode in ("labels","stars","leaves","pools","rosettes","line_pan")
         def smooth(v):
             v = max(0, min(1, v))
             return v*v*(3-2*v)
@@ -687,6 +687,19 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
         count = len(scans)
         cell = 3340//count
         for idx, im in enumerate(scans if mode != "eva_excerpt" else ()):
+            if mode == "six_categories":
+                cx = 840 + 1080*(idx%3)
+                cy = 718 + 780*(idx//3)
+                scale = (1+0.035*ease)/1.035
+                if idx == 3:
+                    bounds = tuple(round(v*(im.width if k%2 == 0 else im.height))
+                                   for k,v in enumerate(spec["detail"]))
+                    with im.crop(bounds) as excerpt:
+                        fit_scan(excerpt,cx,cy,970,608,scale)
+                else:
+                    fit_scan(im,cx,cy,970,608,scale)
+                centered(spec["labels"][idx],cx,cy+370,1020,56,white)
+                continue
             cx = round(1920-780*reveal) if side else 250+(idx*2+1)*cell//2
             scale = (1+0.03*ease)/1.03
             shift = 0
@@ -706,6 +719,9 @@ def native_recipe_frame(job, source, frame, logo, font_path, state, paths=None):
             if mode == "leaves":
                 boxes = [(0.16,0.13,0.84,0.55),(0.12,0.08,0.88,0.71)]
                 box = tuple(a+(b-a)*smooth((t-0.43)/0.14) for a,b in zip(*boxes))
+            elif mode == "line_pan":
+                left = 0.085 + 0.285*ease
+                box = (left, 0.285, left+0.48, 0.515)
             elif mode == "rosettes":
                 # Keep the complete foldout visible beside the middle-row detail.
                 left = 0.12 + 0.40*ease
@@ -1365,6 +1381,8 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "scan_layout" in job:
         spec = job["scan_layout"]
         pins = {
+            "V05-091": "b52fd51f4684aa75d26e7b1ca46ef3619b9bae7d4e8f1862733dd22219a1a9ac",
+            "V04-102": "0588613a6c3a28f9685bc7240e96d81f128e2c37aa9bb693f68c292b692a696d",
             "V05-081": "3a1a79e90df198ae7bd46efc1b6b778590a908572810e18e9fcd45db6fe6160b",
             "V05-082": "53c961deb7f18abd1fb416fcb54ed35a6dded2845c143b2623dda45076d65e22",
             "V04-021": "8317f68ee20740a094fa6139a9c51a9b02c22387f032c5b46912cda6d52a722d",
@@ -1398,6 +1416,7 @@ def approved_static_layers(manifest, ed, slot, row, job):
     if "diagram_focus" in job:
         spec = job["diagram_focus"]
         pins = {
+            "V07-021": "52182f2e775f6f01fe53264ade05106c0e7005ded2b001384c58500f2485c806",
             "V03-022": "43d4c06add948e77856061a5e09b2a53b1b9867b82e71d2814488bdd86c563ca",
             "V03-072": "c72df679e9468bb2f5c6707b57b7ed8d7e661cbb159e3b518759822699271a1c",
             "V01-051": "32bf25496be6e1a662addbe210f4d00441cbb740c9f54fd2952cac35e907348a",
