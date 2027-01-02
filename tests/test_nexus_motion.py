@@ -63,4 +63,37 @@ class MotionTests(unittest.TestCase):
                 external.write_bytes((root/"mid.png").read_bytes())
                 with self.assertRaises(ValueError):prepare([e],root,"",30,"720p",lambda name,*_: external if name=="mid.png" else root/name,preflight=True)
 
+
+
+class MotionExtensionTests(unittest.TestCase):
+    def setUp(self):
+        self.layers = [{"file_name": f"{i}.png", "sha256": "a"*64,
+                        "keyframes": [[0,0,0,1,1],[30,0,0,1,1]]} for i in range(6)]
+        self.cfg = {"version":2, "layers":self.layers, "effects":["waves","fog","light"]}
+        for i, teeth, drive in [(1,40,{"rpm":30}),(2,20,1),(3,60,2)]:
+            self.layers[i]["gear"] = {"phase":10,"teeth":teeth,"drive":drive}
+        self.layers[4].update(pivot=[.25,.75],angles=[-15,45])
+
+    def test_train_and_joint(self):
+        from hyperframes.motion import _angles
+        html = motion_composition(3840,2160,31,30,self.cfg)
+        for i, end in enumerate([190,-350,130],1):
+            self.assertEqual(_angles(self.layers[i],self.layers,i,30),[10,end])
+        for token in ('25.0% 75.0%', '"rotation": 45', 'waves7','fog7','light0',
+                      'data-duration="1.033333333333"', '"ease": "none"'):
+            self.assertIn(token,html)
+        self.assertEqual(html,motion_composition(3840,2160,31,30,self.cfg))
+
+    def test_reject_invalid_extensions(self):
+        for index, change in [(0,{"angles":[0,1]}),(1,{"angles":[0,2]}),
+                              (4,{"pivot":[0,2]}),(4,{"angles":[float("nan"),1]}),
+                              (2,{"gear":{"phase":0,"teeth":12,"drive":3}}),
+                              (2,{"gear":{"phase":0,"teeth":4,"drive":1}})]:
+            bad = copy.deepcopy(self.cfg)
+            bad["layers"][index].update(change)
+            with self.assertRaises(ValueError):
+                read_motion(bad,31)
+        for effects in [["fog","fog"],["<script>"],None]:
+            with self.assertRaises(ValueError):
+                read_motion(dict(self.cfg,effects=effects),31)
 if __name__=="__main__":unittest.main()
