@@ -96,4 +96,41 @@ class MotionExtensionTests(unittest.TestCase):
         for effects in [["fog","fog"],["<script>"],None]:
             with self.assertRaises(ValueError):
                 read_motion(dict(self.cfg,effects=effects),31)
+    def test_first_seek_matches_rewind(self):
+        """Exercise real GSAP interpolation on plain targets, without DOM or video."""
+        import shutil
+        import subprocess
+        gsap = Path(__file__).resolve().parents[1]/"hyperframes/node_modules/gsap/dist/gsap.min.js"
+        if not gsap.is_file() or not shutil.which("node"):
+            self.skipTest("Requires project GSAP and Node")
+        script = motion_composition(3840,2160,31,30,self.cfg).split("<script>")[1].split("</script>")[0]
+        harness = r"""
+const gsap = require(process.argv[1]).gsap, targets = {};
+global.window = {};
+function obj(id) {
+    return targets[id] ??= {rotation:0,x:0,y:0,transformOrigin:'',opacity:1,
+                            scale:1,xPercent:0,yPercent:0,force3D:false};
+}
+"""
+        import re
+        harness += re.sub(r'"#(\w+)"', r'obj("\1")', script)
+        harness += """
+const assert = require('node:assert/strict');
+function sample(frame) {
+    window.__timelines.main.time(frame/30,true);
+    return [1,2,3,4].map(i=>targets['layer'+i].rotation)
+        .concat(targets.light0.opacity,targets.waves1.yPercent,targets.fog0.xPercent);
+}
+const start = sample(0);
+assert.deepEqual(start,[10,10,10,-15,1,0,0]);
+const mid = sample(15);
+assert.deepEqual(mid,[100,-170,70,15,.675,-40,17.5]);
+assert.deepEqual(sample(30),[190,-350,130,45,.35,-80,35]);
+assert.deepEqual(sample(31),sample(30));
+assert.deepEqual(sample(15),mid);
+assert.deepEqual(sample(0),start);
+"""
+        subprocess.run(["node","-e",harness,str(gsap)],check=True,timeout=10)
+
+
 if __name__=="__main__":unittest.main()
