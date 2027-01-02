@@ -1,5 +1,6 @@
 """Explicit synthetic CPU acceptance. No cloud credentials, no production sources."""
 import hashlib
+import math
 import json
 import subprocess
 import tempfile
@@ -37,7 +38,93 @@ def centers(path):
     return values
 
 
+def gear_scene(root):
+    """Synthetic 2:1 train for Antikythera motion QA, not a historical reconstruction."""
+    layers = []
+    for i, (cx, teeth, phase) in enumerate([(0,0,0),(480,40,0),(840,20,9)]):
+        path = root / f"train{i}.png"
+        im = Image.new("RGBA",(1280,720), "#222222" if not i else (0,0,0,0))
+        layer = {"file_name":path.name,"keyframes":[[0,0,0,1,1],[29,0,0,1,1]]}
+        if i:
+            draw = ImageDraw.Draw(im)
+            points = []
+            for j in range(teeth):
+                for offset,delta in [(-.5,-8),(-.29,-8),(-.16,7),(.16,7),(.29,-8)]:
+                    a = math.tau*(j+offset)/teeth
+                    r = 6*teeth+delta
+                    points.append((cx+r*math.cos(a),360+r*math.sin(a)))
+            draw.polygon(points,fill="#CAA65C")
+            for radius,color in [(5*teeth,"#493623"),(5*teeth-5,"#967543"),(24,"#222222")]:
+                draw.ellipse((cx-radius,360-radius,cx+radius,360+radius),fill=color)
+            x = cx+4*teeth
+            draw.ellipse((x-12,348,x+12,372),fill="red" if i==1 else "#00ff00")
+            layer.update(pivot=[cx/1280,.5],gear={"teeth":teeth,"phase":phase,
+                                                "drive":{"rpm":20} if i==1 else 1})
+        im.save(path)
+        layer["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        layers.append(layer)
+    return {"scene_id":"train","file_name":"train0.png","duration_sec":1,
+            "hyperframes":{"version":"0.10.75","frames":30,"highlights":[],
+                           "motion":{"version":2,"effects":[],"layers":layers}}}
+
+
+def check_train(clip):
+    probe_clip(clip,3840,2160,30,30)
+    raw = run("ffmpeg","-v","error","-xerror","-i",clip,"-vf","scale=640:360",
+              "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-")
+    size = 640*360*3
+    assert len(raw)==30*size
+    worst = 0
+    for f in range(30):
+        im = Image.frombytes("RGB",(640,360),raw[f*size:(f+1)*size])
+        for channel,cx,r,angle in [(0,240,80,4*f),(1,420,40,9-8*f)]:
+            a = math.radians(angle)
+            x,y = cx+r*math.cos(a),180+r*math.sin(a)
+            left,top = round(x)-12,round(y)-12
+            crop = im.crop((left,top,left+25,top+25))
+            markers = [(left+j%25+.5,top+j//25+.5) for j,p in enumerate(crop.getdata())
+                       if p[channel]>175 and p[1-channel]<75 and p[2]<75]
+            assert len(markers)>40,(f,channel,len(markers))
+            u,v = [sum(col)/len(col) for col in zip(*markers)]
+            worst = max(worst,math.hypot(u-x,v-y))
+    assert worst < 2, worst
+    return worst
+
+
+def train_acceptance(root):
+    # Linux process group RSS is sampled, with shared mappings counted per process.
+    import os
+    import threading
+    stop = threading.Event()
+    peak = 0
+    def monitor():
+        nonlocal peak
+        while not stop.is_set():
+            rss = 0
+            for path in Path("/proc").glob("[0-9]*/statm"):
+                try:
+                    if os.getpgid(int(path.parent.name)) == os.getpgrp():
+                        rss += int(path.read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")
+                except (OSError,IndexError,ValueError):
+                    continue
+            peak = max(peak,rss)
+            stop.wait(.1)
+    sampler = threading.Thread(target=monitor,daemon=True)
+    sampler.start()
+    try:
+        entry = prepare([gear_scene(root)],root,"",30,"4k",lambda name,*_:root/name)[0]
+        error = check_train(root/entry["file_name"])
+    finally:
+        stop.set()
+        sampler.join()
+        print("TRAIN_SAMPLED_GROUP_RSS_MIB",round(peak/2**20,1),flush=True)
+    assert 0 < peak <= 4.7*2**30, peak
+    print("TRAIN_UHD_PASS frames=30 max_error_at_640px=",error,flush=True)
+
+
 def main():
+    with tempfile.TemporaryDirectory(prefix="nexus-train-") as tmp:
+        train_acceptance(Path(tmp))
     with tempfile.TemporaryDirectory(prefix="nexus-motion-physical-") as directory:
         root=Path(directory)
         bg=root/"bg.jpg";mid=root/"mid.png";fg=root/"fg.png"
