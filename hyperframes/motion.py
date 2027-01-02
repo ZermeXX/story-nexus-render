@@ -162,6 +162,9 @@ def motion_composition(width, height, frames, fps, config):
             props={**transform(b),"duration":(b[0]-a[0])/fps,"ease":"none" if "gear" in layer else "sine.inOut","immediateRender":False}
             steps.append(f'tl.to("{selector}",{json.dumps(props)},{a[0]/fps:.12f});')
     _atmosphere(config.get("effects", []), (frames-1)/fps, tags, steps)
+    if config["version"] == 2:
+        # A paused timeline can skip time-zero sets on its first seek(0).
+        steps.append("tl.render(0,true,true);")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <style>*{{box-sizing:border-box}}html,body{{margin:0;background:#15120d;overflow:hidden}}#root{{position:relative;width:{width}px;height:{height}px;overflow:hidden}}.layer{{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:center center}}</style></head>
 <body><div id="root" data-composition-id="main" data-start="0" data-duration="{frames/fps:.12f}" data-width="{width}" data-height="{height}" data-fps="{fps}">
